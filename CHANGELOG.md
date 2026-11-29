@@ -3,6 +3,13 @@
 All notable changes to **Psalm Stage** are documented in this file.
 Releases and version bumps are automated using [Release Please](https://github.com/googleapis/release-please) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.3.0](https://github.com/adedayo/psalm-stage/compare/v0.2.0...v0.3.0) (2026-11-29)
+
+
+### Features
+
+* add drum loop sessions, loop songs, loop studio meter/rack controls, and Sunday starter setlists ([715fc86](https://github.com/adedayo/psalm-stage/commit/715fc8670c65bade70812f0b9c0ea4d237fe21b1))
+
 ## [0.2.0](https://github.com/adedayo/psalm-stage/compare/v0.1.0...v0.2.0) (2026-11-16)
 
 
