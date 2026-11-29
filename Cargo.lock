@@ -2913,7 +2913,7 @@ dependencies = [
 
 [[package]]
 name = "psalm-audio-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "cpal",
  "log",
@@ -2928,7 +2928,7 @@ dependencies = [
 
 [[package]]
 name = "psalm-stage"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "log",
  "midir",
@@ -2944,7 +2944,7 @@ dependencies = [
 
 [[package]]
 name = "psalm-stage-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "psalm-audio-core",
  "psalm-workbench",
@@ -2954,7 +2954,7 @@ dependencies = [
 
 [[package]]
 name = "psalm-workbench"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "psalm-audio-core",
  "serde",
