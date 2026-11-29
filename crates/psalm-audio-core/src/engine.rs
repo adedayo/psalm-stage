@@ -23,10 +23,11 @@ use crate::pad::{
     default_foundation_layers, transpose_pad_key, PadLayerConfig, PadPatchSpec, PadSynth,
 };
 use crate::percussion::{
-    section_intensity_from_name, PercussionChannelConfig, PercussionEngine, PercussionLockConfig,
-    DEFAULT_PERCUSSION_ROOM_MIX,
+    default_loop_sections, default_percussion_channels, normalize_loop_sections,
+    section_intensity_from_name, DrumLoopSessionPreset, LoopSectionDef, LoopSwitchTiming,
+    PercussionChannelConfig, PercussionEngine, PercussionLockConfig, DEFAULT_PERCUSSION_ROOM_MIX,
 };
-use crate::percussion_kit::load_percussion_kit_from_dir;
+use crate::percussion_kit::{load_percussion_kit_from_dir, load_single_instrument_sample};
 use crate::percussion_patterns::{
     CustomPercussionPattern, GrooveIntensity, HitVariant, PercussionInstrument, PercussionMode,
     PercussionStyle,
@@ -174,13 +175,25 @@ pub struct EngineSnapshot {
     pub percussion_current_step: Option<u8>,
     pub percussion_audition_playing: bool,
     pub percussion_audition_bpm: f64,
+    #[serde(default = "default_audition_bpb")]
+    pub percussion_audition_bpb: u8,
     pub percussion_channels: Vec<PercussionChannelConfig>,
+    pub active_slot_kind: SetlistSlotKind,
+    pub loop_sections: Vec<LoopSectionDef>,
+    pub active_loop_section_id: Option<String>,
+    pub armed_loop_section_id: Option<String>,
+    pub loop_switch_timing: LoopSwitchTiming,
+    pub loop_transition_accent: bool,
     pub routing_mode: OutputRoutingMode,
     pub device_name: String,
     pub device_sample_rate: u32,
     pub device_channels: u16,
     pub sections: Vec<SectionSnapshot>,
     pub stems: Vec<StemSnapshot>,
+}
+
+fn default_audition_bpb() -> u8 {
+    4
 }
 
 fn deserialize_some<'de, T, D>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
@@ -221,6 +234,8 @@ pub struct SetlistBatchPatch {
     pub percussion_intensity: Option<GrooveIntensity>,
     #[serde(default, deserialize_with = "deserialize_some")]
     pub percussion_custom_pattern: Option<Option<CustomPercussionPattern>>,
+    #[serde(default)]
+    pub percussion_drum_session: Option<DrumLoopSessionPreset>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -301,6 +316,12 @@ pub enum EngineCommand {
     UpdateSetlistSlotConfig {
         slot: usize,
         #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        original_key: Option<String>,
+        #[serde(default)]
+        time_signature: Option<[u8; 2]>,
+        #[serde(default)]
         key_shift_semitones: Option<i32>,
         #[serde(default, deserialize_with = "deserialize_some")]
         bpm_override: Option<Option<f64>>,
@@ -340,6 +361,28 @@ pub enum EngineCommand {
         time_signature: [u8; 2],
         section_id: Option<String>,
         insert_at: Option<usize>,
+        #[serde(default)]
+        percussion_style: Option<PercussionStyle>,
+        #[serde(default)]
+        starting_loop_section_id: Option<String>,
+        #[serde(default)]
+        ambient_pad_enabled: Option<bool>,
+        #[serde(default)]
+        percussion_lock: Option<PercussionLockConfig>,
+    },
+    SelectLoopSectionById(String),
+    SelectLoopSectionBySlot(usize),
+    SelectLoopSectionByName(String),
+    NextLoopSection,
+    PrevLoopSection,
+    SetLoopSwitchTiming(LoopSwitchTiming),
+    SetLoopTransitionAccent(bool),
+    SetLoopSections(Vec<LoopSectionDef>),
+    SetLoopSessionActive(bool),
+    ApplyDrumLoopSession(DrumLoopSessionPreset),
+    LoadPercussionInstrumentSample {
+        instrument: PercussionInstrument,
+        path: Option<String>,
     },
     SetPercussionMode(PercussionMode),
     SetPercussionStyle(PercussionStyle),
@@ -367,6 +410,10 @@ pub enum EngineCommand {
         enabled: Option<bool>,
         gain: Option<f32>,
         pan: Option<f32>,
+        #[serde(default)]
+        tune_semitones: Option<f32>,
+        #[serde(default)]
+        follow_song_key: Option<bool>,
     },
     ResetPercussionMix,
     LockCurrentPercussionToSlot(usize),
@@ -1293,6 +1340,7 @@ impl MixerState {
                 self.pending_slot_switch = None;
                 self.pending_setlist_click_muted = None;
                 self.active_setlist_slot = None;
+                self.percussion.set_loop_session_active(false);
                 self.percussion_bridge_beat = None;
                 self.percussion_bridge_continuous = false;
                 let demo = generate_demo_song(self.sample_rate);
@@ -1304,6 +1352,7 @@ impl MixerState {
                 self.pending_setlist_click_muted = None;
                 self.pending_single_dir = Some(path.clone());
                 self.pending_timing_override = None;
+                self.percussion.set_loop_session_active(false);
                 self.percussion_bridge_beat = None;
                 self.percussion_bridge_continuous = false;
                 self.song_cache.remove(&path);
@@ -1384,37 +1433,61 @@ impl MixerState {
                 }
             }
             EngineCommand::QueueSectionById(id) => {
-                if let Some(idx) = self.song.manifest.sections.iter().position(|s| s.id == id) {
+                if self.active_slot_kind() == SetlistSlotKind::PercussionGroove {
+                    if self.percussion.select_loop_section_by_id(&id, self.is_playing) {
+                        self.sync_active_percussion_lock();
+                    }
+                } else if let Some(idx) = self.song.manifest.sections.iter().position(|s| s.id == id) {
                     self.arm_or_jump_section(idx);
                 }
             }
             EngineCommand::QueueSectionBySlot(slot) => {
-                if slot < self.song.manifest.sections.len() {
+                if self.active_slot_kind() == SetlistSlotKind::PercussionGroove {
+                    if self.percussion.select_loop_section_by_idx(slot, self.is_playing) {
+                        self.sync_active_percussion_lock();
+                    }
+                } else if slot < self.song.manifest.sections.len() {
                     self.arm_or_jump_section(slot);
                 }
             }
             EngineCommand::QueueSectionByName(name) => {
-                let target = name.to_lowercase();
-                if let Some(idx) = self
-                    .song
-                    .manifest
-                    .sections
-                    .iter()
-                    .position(|s| s.name.to_lowercase().contains(&target))
-                {
-                    self.arm_or_jump_section(idx);
+                if self.active_slot_kind() == SetlistSlotKind::PercussionGroove {
+                    if self.percussion.select_loop_section_by_name(&name, self.is_playing) {
+                        self.sync_active_percussion_lock();
+                    }
+                } else {
+                    let target = name.to_lowercase();
+                    if let Some(idx) = self
+                        .song
+                        .manifest
+                        .sections
+                        .iter()
+                        .position(|s| s.name.to_lowercase().contains(&target))
+                    {
+                        self.arm_or_jump_section(idx);
+                    }
                 }
             }
             EngineCommand::NextSection => {
-                let len = self.song.manifest.sections.len();
-                if len > 0 {
-                    let cur = self.active_section_idx.unwrap_or(0);
-                    let next = (cur + 1).min(len - 1);
-                    self.arm_or_jump_section(next);
+                if self.active_slot_kind() == SetlistSlotKind::PercussionGroove {
+                    if self.percussion.step_loop_section(1, self.is_playing) {
+                        self.sync_active_percussion_lock();
+                    }
+                } else {
+                    let len = self.song.manifest.sections.len();
+                    if len > 0 {
+                        let cur = self.active_section_idx.unwrap_or(0);
+                        let next = (cur + 1).min(len - 1);
+                        self.arm_or_jump_section(next);
+                    }
                 }
             }
             EngineCommand::PrevSection => {
-                if !self.song.manifest.sections.is_empty() {
+                if self.active_slot_kind() == SetlistSlotKind::PercussionGroove {
+                    if self.percussion.step_loop_section(-1, self.is_playing) {
+                        self.sync_active_percussion_lock();
+                    }
+                } else if !self.song.manifest.sections.is_empty() {
                     let cur = self.active_section_idx.unwrap_or(0);
                     let prev = cur.saturating_sub(1);
                     self.arm_or_jump_section(prev);
@@ -1743,6 +1816,9 @@ impl MixerState {
             }
             EngineCommand::UpdateSetlistSlotConfig {
                 slot,
+                title,
+                original_key,
+                time_signature,
                 key_shift_semitones,
                 bpm_override,
                 transition_mode,
@@ -1755,6 +1831,31 @@ impl MixerState {
                 percussion_lock,
             } => {
                 if let Some(item) = self.setlist_items.get_mut(slot) {
+                    let mut title_updated: Option<String> = None;
+                    if let Some(ref t) = title {
+                        let clean = t.trim();
+                        if !clean.is_empty() {
+                            item.title = Some(clean.to_string());
+                            title_updated = Some(clean.to_string());
+                        }
+                    }
+                    let mut orig_key_updated: Option<String> = None;
+                    if let Some(ref orig_k) = original_key {
+                        let clean = orig_k.trim();
+                        if !clean.is_empty() {
+                            item.original_key = Some(clean.to_string());
+                            orig_key_updated = Some(clean.to_string());
+                            if key_shift_semitones.is_none() {
+                                item.key_shift_semitones = 0;
+                            }
+                        }
+                    }
+                    let mut ts_updated: Option<[u8; 2]> = None;
+                    if let Some(ts) = time_signature {
+                        let safe_ts = [ts[0].clamp(1, 16), ts[1].clamp(1, 16)];
+                        item.time_signature = Some(safe_ts);
+                        ts_updated = Some(safe_ts);
+                    }
                     if let Some(k) = key_shift_semitones {
                         item.key_shift_semitones = k.clamp(-12, 12);
                     }
@@ -1799,6 +1900,15 @@ impl MixerState {
                     let updated_bpm_override = item.bpm_override;
                     let updated_click_mode = item.click_mode;
                     if self.active_setlist_slot == Some(slot) {
+                        if let Some(new_title) = title_updated {
+                            self.song.manifest.title = new_title;
+                        }
+                        if let Some(new_orig_key) = orig_key_updated {
+                            self.song.manifest.original_key = new_orig_key;
+                        }
+                        if let Some(new_ts) = ts_updated {
+                            self.song.manifest.time_signature = new_ts;
+                        }
                         let was_bypassed = self.is_stretch_bypassed();
                         let prev_rate = self.tempo_ratio();
                         self.key_shift_semitones = updated_key_shift;
@@ -1869,7 +1979,56 @@ impl MixerState {
                     if let Some(ref sec_opt) = patch.section_id {
                         item.section_id = sec_opt.clone();
                     }
-                    if patch.percussion_mode.is_some()
+                    if let Some(ref session) = patch.percussion_drum_session {
+                        let prev_lock = item.percussion_lock.as_ref();
+                        let loop_sections = normalize_loop_sections(session.sections.clone());
+                        let active_loop_section_id = loop_sections.first().map(|s| s.id.clone());
+                        let intensity = patch.percussion_intensity.unwrap_or_else(|| {
+                            loop_sections
+                                .first()
+                                .map(|s| s.intensity)
+                                .unwrap_or(GrooveIntensity::Medium)
+                        });
+                        let mode = patch.percussion_mode.unwrap_or_else(|| {
+                            prev_lock
+                                .map(|l| l.mode)
+                                .filter(|&m| m != PercussionMode::Off)
+                                .unwrap_or(PercussionMode::PercussionOnly)
+                        });
+                        let channels = if session.channels.is_empty() {
+                            default_percussion_channels()
+                        } else {
+                            session.channels.iter().cloned().map(|c| c.clamped()).collect()
+                        };
+                        let room_mix = if session.room_mix.is_finite() {
+                            session.room_mix.clamp(0.0, 1.0)
+                        } else {
+                            DEFAULT_PERCUSSION_ROOM_MIX
+                        };
+                        item.percussion_lock = Some(PercussionLockConfig {
+                            mode,
+                            style: session.style,
+                            intensity,
+                            gain: prev_lock.map(|l| l.gain).unwrap_or(self.percussion.gain),
+                            iem_send: prev_lock
+                                .map(|l| l.iem_send)
+                                .unwrap_or(self.percussion.iem_send),
+                            follow_sections: prev_lock
+                                .map(|l| l.follow_sections)
+                                .unwrap_or(self.percussion.follow_sections),
+                            room_mix,
+                            kit_name: session.kit_name.clone(),
+                            kit_dir: session.kit_dir.clone(),
+                            custom_pattern: None,
+                            channels,
+                            loop_sections,
+                            active_loop_section_id,
+                            loop_switch_timing: session.loop_switch_timing,
+                            loop_transition_accent: session.loop_transition_accent,
+                            loop_session_id: Some(session.id.clone()),
+                            loop_session_name: Some(session.name.clone()),
+                        });
+                    } else if patch.percussion_mode.is_some()
                         || patch.percussion_style.is_some()
                         || patch.percussion_intensity.is_some()
                         || patch.percussion_custom_pattern.is_some()
@@ -1895,6 +2054,15 @@ impl MixerState {
                                 && lock.mode == PercussionMode::Off
                             {
                                 lock.mode = PercussionMode::PercussionOnly;
+                            }
+                        }
+                        if patch.percussion_style.is_some()
+                            || patch.percussion_custom_pattern.is_some()
+                        {
+                            lock.loop_session_id = None;
+                            lock.loop_session_name = None;
+                            for sec in &mut lock.loop_sections {
+                                sec.custom_pattern = None;
                             }
                         }
                         item.percussion_lock = Some(lock);
@@ -1933,6 +2101,7 @@ impl MixerState {
                                     || patch.percussion_style.is_some()
                                     || patch.percussion_intensity.is_some()
                                     || patch.percussion_custom_pattern.is_some()
+                                    || patch.percussion_drum_session.is_some()
                                 {
                                     self.apply_percussion_lock_and_kit(perc_lock);
                                 }
@@ -1987,11 +2156,15 @@ impl MixerState {
                 time_signature,
                 section_id,
                 insert_at,
+                percussion_style,
+                starting_loop_section_id,
+                ambient_pad_enabled,
+                percussion_lock,
             } => {
                 let clean_title = if title.trim().is_empty() {
                     match slot_kind {
                         SetlistSlotKind::PadOnly => "Pad Underscore".to_string(),
-                        _ => "Percussion Groove".to_string(),
+                        _ => "Drum Loop Session".to_string(),
                     }
                 } else {
                     title.trim().to_string()
@@ -2011,15 +2184,71 @@ impl MixerState {
                 let bpb = time_signature[0].clamp(1, 16);
                 let unit = time_signature[1].clamp(1, 16);
                 let percussion_lock = if slot_kind == SetlistSlotKind::PercussionGroove {
-                    Some(PercussionLockConfig {
-                        mode: PercussionMode::PercussionOnly,
-                        style: if bpb == 6 || bpb == 12 {
+                    if let Some(mut lock) = percussion_lock {
+                        if lock.mode == PercussionMode::Off {
+                            lock.mode = PercussionMode::PercussionOnly;
+                        }
+                        lock.gain = lock.gain.clamp(0.0, 1.5);
+                        lock.iem_send = lock.iem_send.clamp(0.0, 1.0);
+                        lock.room_mix = if lock.room_mix.is_finite() {
+                            lock.room_mix.clamp(0.0, 1.0)
+                        } else {
+                            DEFAULT_PERCUSSION_ROOM_MIX
+                        };
+                        lock.custom_pattern = lock.custom_pattern.map(|p| p.clamped_and_sorted());
+                        lock.loop_sections = normalize_loop_sections(lock.loop_sections);
+                        let resolved_start = starting_loop_section_id
+                            .filter(|id| lock.loop_sections.iter().any(|s| s.id == *id))
+                            .or_else(|| {
+                                lock.active_loop_section_id
+                                    .take()
+                                    .filter(|id| lock.loop_sections.iter().any(|s| s.id == *id))
+                            })
+                            .or_else(|| lock.loop_sections.first().map(|s| s.id.clone()));
+                        if let Some(ref sid) = resolved_start {
+                            if let Some(sec) = lock.loop_sections.iter().find(|s| s.id == *sid) {
+                                lock.intensity = sec.intensity;
+                            }
+                        }
+                        lock.active_loop_section_id = resolved_start;
+                        Some(lock)
+                    } else {
+                        let style = percussion_style.unwrap_or(if bpb == 6 || bpb == 12 {
                             PercussionStyle::Worship68
                         } else {
                             PercussionStyle::Worship44
-                        },
-                        ..Default::default()
-                    })
+                        });
+                        let sections = default_loop_sections();
+                        let start_id = starting_loop_section_id
+                            .filter(|id| sections.iter().any(|s| s.id == *id))
+                            .unwrap_or_else(|| {
+                                if matches!(
+                                    style,
+                                    PercussionStyle::Worship44
+                                        | PercussionStyle::Worship68
+                                        | PercussionStyle::AcousticCajon
+                                ) {
+                                    "quiet".to_string()
+                                } else {
+                                    "groove".to_string()
+                                }
+                            });
+                        let start_intensity = sections
+                            .iter()
+                            .find(|s| s.id == start_id)
+                            .map(|s| s.intensity)
+                            .unwrap_or(GrooveIntensity::Medium);
+                        Some(PercussionLockConfig {
+                            mode: PercussionMode::PercussionOnly,
+                            style,
+                            intensity: start_intensity,
+                            loop_sections: sections,
+                            active_loop_section_id: Some(start_id),
+                            loop_switch_timing: LoopSwitchTiming::Instant,
+                            loop_transition_accent: true,
+                            ..Default::default()
+                        })
+                    }
                 } else {
                     None
                 };
@@ -2044,7 +2273,7 @@ impl MixerState {
                     }),
                     transition_mode: TransitionMode::Manual,
                     crossfade_sec: 2.0,
-                    ambient_pad_enabled: true,
+                    ambient_pad_enabled: ambient_pad_enabled.unwrap_or(true),
                     section_id,
                     slot_kind,
                     time_signature: Some([bpb, unit]),
@@ -2063,6 +2292,114 @@ impl MixerState {
                 if self.setlist_items.len() == 1 && self.active_setlist_slot.is_none() {
                     self.select_setlist_slot(0, false);
                 }
+            }
+            EngineCommand::SelectLoopSectionById(id) => {
+                let playing = self.is_playing || self.percussion_audition_playing;
+                if self.percussion.select_loop_section_by_id(&id, playing) {
+                    self.sync_active_percussion_lock();
+                }
+            }
+            EngineCommand::SelectLoopSectionBySlot(slot) => {
+                let playing = self.is_playing || self.percussion_audition_playing;
+                if self.percussion.select_loop_section_by_idx(slot, playing) {
+                    self.sync_active_percussion_lock();
+                }
+            }
+            EngineCommand::SelectLoopSectionByName(name) => {
+                let playing = self.is_playing || self.percussion_audition_playing;
+                if self.percussion.select_loop_section_by_name(&name, playing) {
+                    self.sync_active_percussion_lock();
+                }
+            }
+            EngineCommand::NextLoopSection => {
+                let playing = self.is_playing || self.percussion_audition_playing;
+                if self.percussion.step_loop_section(1, playing) {
+                    self.sync_active_percussion_lock();
+                }
+            }
+            EngineCommand::PrevLoopSection => {
+                let playing = self.is_playing || self.percussion_audition_playing;
+                if self.percussion.step_loop_section(-1, playing) {
+                    self.sync_active_percussion_lock();
+                }
+            }
+            EngineCommand::SetLoopSwitchTiming(timing) => {
+                let playing = self.is_playing || self.percussion_audition_playing;
+                self.percussion.loop_switch_timing = timing;
+                if timing == LoopSwitchTiming::Instant {
+                    if let Some(armed) = self.percussion.armed_loop_section_idx {
+                        self.percussion.select_loop_section_by_idx(armed, playing);
+                    }
+                }
+                self.sync_active_percussion_lock();
+            }
+            EngineCommand::SetLoopTransitionAccent(enabled) => {
+                self.percussion.loop_transition_accent = enabled;
+                self.sync_active_percussion_lock();
+            }
+            EngineCommand::SetLoopSections(sections) => {
+                self.percussion.set_loop_sections(sections);
+                self.sync_active_percussion_lock();
+            }
+            EngineCommand::SetLoopSessionActive(active) => {
+                self.percussion.set_loop_session_active(active);
+            }
+            EngineCommand::ApplyDrumLoopSession(session) => {
+                self.percussion.style = session.style;
+                self.percussion.room_mix = session.room_mix.clamp(0.0, 1.0);
+                self.percussion.loop_switch_timing = session.loop_switch_timing;
+                self.percussion.loop_transition_accent = session.loop_transition_accent;
+                if !session.channels.is_empty() {
+                    for incoming in &session.channels {
+                        self.percussion.set_channel(
+                            incoming.instrument,
+                            Some(incoming.enabled),
+                            Some(incoming.gain),
+                            Some(incoming.pan),
+                            Some(incoming.tune_semitones),
+                            Some(incoming.follow_song_key),
+                        );
+                        if let Some(ref sample_path) = incoming.sample_path {
+                            if let Ok(loaded) = load_single_instrument_sample(Path::new(sample_path))
+                            {
+                                self.percussion.set_instrument_sample(
+                                    incoming.instrument,
+                                    Some(Arc::new(loaded)),
+                                    Some(sample_path.clone()),
+                                );
+                            }
+                        }
+                    }
+                }
+                if session.kit_dir != self.percussion.active_kit_dir {
+                    self.load_percussion_kit_dir(session.kit_dir.clone());
+                }
+                self.percussion.set_loop_session_active(true);
+                self.percussion.set_custom_pattern(None);
+                self.percussion.active_loop_session_id = Some(session.id.clone());
+                self.percussion.active_loop_session_name = Some(session.name.clone());
+                self.percussion.set_loop_sections(session.sections);
+                if self.percussion.mode == PercussionMode::Off {
+                    self.percussion.mode = PercussionMode::PercussionOnly;
+                }
+                self.sync_active_percussion_lock();
+            }
+            EngineCommand::LoadPercussionInstrumentSample { instrument, path } => {
+                match path {
+                    Some(p) if !p.trim().is_empty() => {
+                        if let Ok(loaded) = load_single_instrument_sample(Path::new(p.trim())) {
+                            self.percussion.set_instrument_sample(
+                                instrument,
+                                Some(Arc::new(loaded)),
+                                Some(p.trim().to_string()),
+                            );
+                        }
+                    }
+                    _ => {
+                        self.percussion.set_instrument_sample(instrument, None, None);
+                    }
+                }
+                self.sync_active_percussion_lock();
             }
             EngineCommand::SetPercussionMode(mode) => {
                 self.percussion.mode = mode;
@@ -2084,10 +2421,13 @@ impl MixerState {
             EngineCommand::SetPercussionStyle(style) => {
                 self.percussion.style = style;
                 self.percussion.set_custom_pattern(None);
+                self.percussion.clear_loop_section_patterns();
                 self.sync_active_percussion_lock();
             }
             EngineCommand::SetPercussionIntensity(intensity) => {
                 self.percussion.intensity = intensity;
+                self.percussion
+                    .sync_loop_section_to_intensity(intensity, self.is_playing);
                 self.sync_active_percussion_lock();
             }
             EngineCommand::SetPercussionFollowSections(follow) => {
@@ -2167,8 +2507,17 @@ impl MixerState {
                 enabled,
                 gain,
                 pan,
+                tune_semitones,
+                follow_song_key,
             } => {
-                self.percussion.set_channel(instrument, enabled, gain, pan);
+                self.percussion.set_channel(
+                    instrument,
+                    enabled,
+                    gain,
+                    pan,
+                    tune_semitones,
+                    follow_song_key,
+                );
                 self.sync_active_percussion_lock();
             }
             EngineCommand::ResetPercussionMix => {
@@ -2343,7 +2692,18 @@ impl MixerState {
                 Some(ch.enabled),
                 Some(ch.gain),
                 Some(ch.pan),
+                Some(ch.tune_semitones),
+                Some(ch.follow_song_key),
             );
+            if let Some(ref sample_path) = ch.sample_path {
+                if let Ok(loaded) = load_single_instrument_sample(Path::new(sample_path)) {
+                    self.percussion.set_instrument_sample(
+                        ch.instrument,
+                        Some(Arc::new(loaded)),
+                        Some(sample_path.clone()),
+                    );
+                }
+            }
         }
 
         // Restore Setlist or standalone song selection.
@@ -2504,10 +2864,11 @@ impl MixerState {
     }
 
     fn update_pad_key_from_song(&mut self) {
+        let target_key = transpose_key_name(&self.song.manifest.original_key, self.key_shift_semitones);
+        self.percussion.set_song_key(&target_key);
         if !self.pad.follow_song_key {
             return;
         }
-        let target_key = transpose_key_name(&self.song.manifest.original_key, self.key_shift_semitones);
         if crate::pad::key_to_pitch_class(&target_key).is_some() {
             self.pad.set_key(&target_key);
         }
@@ -2646,10 +3007,28 @@ impl MixerState {
         }
     }
 
+    fn active_slot_kind(&self) -> SetlistSlotKind {
+        self.active_setlist_slot
+            .and_then(|slot| self.setlist_items.get(slot))
+            .map(|item| item.slot_kind)
+            .unwrap_or(SetlistSlotKind::SongBundle)
+    }
+
     fn apply_percussion_lock_and_kit(&mut self, lock: &PercussionLockConfig) {
         self.percussion.apply_lock(lock);
         if lock.kit_dir != self.percussion.active_kit_dir {
             self.load_percussion_kit_dir(lock.kit_dir.clone());
+        }
+        for ch in &lock.channels {
+            if let Some(ref sample_path) = ch.sample_path {
+                if let Ok(loaded) = load_single_instrument_sample(Path::new(sample_path)) {
+                    self.percussion.set_instrument_sample(
+                        ch.instrument,
+                        Some(Arc::new(loaded)),
+                        Some(sample_path.clone()),
+                    );
+                }
+            }
         }
     }
 
@@ -2666,6 +3045,12 @@ impl MixerState {
             kit_dir: self.percussion.active_kit_dir.clone(),
             custom_pattern: self.percussion.custom_pattern.clone(),
             channels: self.percussion.channels.clone(),
+            loop_sections: self.percussion.loop_sections.clone(),
+            active_loop_section_id: self.percussion.active_loop_section_id(),
+            loop_switch_timing: self.percussion.loop_switch_timing,
+            loop_transition_accent: self.percussion.loop_transition_accent,
+            loop_session_id: self.percussion.active_loop_session_id.clone(),
+            loop_session_name: self.percussion.active_loop_session_name.clone(),
         }
     }
 
@@ -2930,6 +3315,9 @@ impl MixerState {
             self.pad.enabled = true;
             self.pad.muted = false;
         }
+
+        self.percussion
+            .set_loop_session_active(item.slot_kind == SetlistSlotKind::PercussionGroove);
 
         if let Some(ref perc_lock) = item.percussion_lock {
             self.apply_percussion_lock_and_kit(perc_lock);
@@ -3234,6 +3622,9 @@ impl MixerState {
         } else {
             Some(0)
         };
+        let effective_song_key =
+            transpose_key_name(&song.manifest.original_key, self.key_shift_semitones);
+        self.percussion.set_song_key(&effective_song_key);
         let effective_click_mode = click_mode_override.unwrap_or(song.manifest.click_mode);
         self.song = song;
         if keep_continuous_clock && (self.is_stretch_bypassed() || self.song.stems.is_empty()) {
@@ -3835,7 +4226,14 @@ impl MixerState {
             snap.percussion_current_step = self.percussion.current_step_in_cycle;
             snap.percussion_audition_playing = self.percussion_audition_playing;
             snap.percussion_audition_bpm = self.percussion_audition_bpm;
+            snap.percussion_audition_bpb = self.percussion_audition_bpb;
             snap.percussion_channels = self.percussion.channels.clone();
+            snap.active_slot_kind = self.active_slot_kind();
+            snap.loop_sections = self.percussion.loop_sections.clone();
+            snap.active_loop_section_id = self.percussion.active_loop_section_id();
+            snap.armed_loop_section_id = self.percussion.armed_loop_section_id();
+            snap.loop_switch_timing = self.percussion.loop_switch_timing;
+            snap.loop_transition_accent = self.percussion.loop_transition_accent;
             snap.setlist_items = self
                 .setlist_items
                 .iter()
@@ -4001,7 +4399,14 @@ fn build_snapshot(
         percussion_current_step: None,
         percussion_audition_playing: false,
         percussion_audition_bpm: song.manifest.bpm,
+        percussion_audition_bpb: song.manifest.time_signature[0].clamp(2, 16),
         percussion_channels: crate::percussion::default_percussion_channels(),
+        active_slot_kind: SetlistSlotKind::SongBundle,
+        loop_sections: default_loop_sections(),
+        active_loop_section_id: Some("groove".into()),
+        armed_loop_section_id: None,
+        loop_switch_timing: LoopSwitchTiming::Instant,
+        loop_transition_accent: true,
         routing_mode,
         device_name: device_name.to_string(),
         device_sample_rate: sample_rate,
@@ -4749,6 +5154,9 @@ mod tests {
         state.handle_command(
             EngineCommand::UpdateSetlistSlotConfig {
                 slot: 1,
+                title: None,
+                original_key: None,
+                time_signature: None,
                 key_shift_semitones: None,
                 bpm_override: Some(Some(132.0)),
                 transition_mode: None,
@@ -5048,6 +5456,7 @@ mod tests {
                 percussion_style: Some(crate::percussion_patterns::PercussionStyle::HighlifePraise),
                 percussion_intensity: Some(crate::percussion_patterns::GrooveIntensity::High),
                 percussion_custom_pattern: None,
+                percussion_drum_session: None,
             }),
             &shared,
         );
@@ -5093,6 +5502,10 @@ mod tests {
                 time_signature: [4, 4],
                 section_id: Some("sec-sermon".into()),
                 insert_at: None,
+                percussion_style: None,
+                starting_loop_section_id: None,
+                ambient_pad_enabled: None,
+                percussion_lock: None,
             },
             &shared,
         );
@@ -5344,6 +5757,9 @@ mod tests {
                 enabled: false,
                 gain: 0.91,
                 pan: 0.4,
+                tune_semitones: 0.0,
+                follow_song_key: false,
+                sample_path: None,
             }],
             ..crate::session::StageSessionState::default()
         };
@@ -5493,6 +5909,7 @@ mod tests {
             bars_in_cycle: 2,
             swing: 0.0,
             is_compound: false,
+            time_signature: None,
             hits: vec![crate::percussion_patterns::CustomPatternHit {
                 step: 0,
                 instrument: crate::percussion_patterns::PercussionInstrument::Kick,
@@ -5590,6 +6007,10 @@ mod tests {
                 time_signature: [4, 4],
                 section_id: None,
                 insert_at: None,
+                percussion_style: None,
+                starting_loop_section_id: None,
+                ambient_pad_enabled: None,
+                percussion_lock: None,
             },
             &shared,
         );
@@ -5602,6 +6023,10 @@ mod tests {
                 time_signature: [4, 4],
                 section_id: None,
                 insert_at: None,
+                percussion_style: None,
+                starting_loop_section_id: None,
+                ambient_pad_enabled: None,
+                percussion_lock: None,
             },
             &shared,
         );
@@ -5614,6 +6039,7 @@ mod tests {
             bars_in_cycle: 2,
             swing: 0.04,
             is_compound: false,
+            time_signature: None,
             hits: vec![crate::percussion_patterns::CustomPatternHit {
                 step: 0,
                 instrument: crate::percussion_patterns::PercussionInstrument::Kick,
@@ -5757,6 +6183,9 @@ mod tests {
         state.handle_command(
             EngineCommand::UpdateSetlistSlotConfig {
                 slot: 2,
+                title: None,
+                original_key: None,
+                time_signature: None,
                 key_shift_semitones: None,
                 bpm_override: None,
                 transition_mode: None,
@@ -6314,5 +6743,537 @@ mod tests {
 
         assert!(foh_peak < 1e-6, "IEM cues stem must never bleed into FOH (peak={foh_peak})");
         assert!(iem_peak > 0.25, "IEM cues stem must be audible in IEM bus (peak={iem_peak})");
+    }
+
+    #[test]
+    fn test_drum_loop_session_seamless_section_switching_keeps_metronome_continuous() {
+        let sr = 48_000u32;
+        let song = generate_demo_song(sr);
+        let (producer, _consumer) = RingBuffer::<BusFrame>::new(4096);
+        let shared = Arc::new(RwLock::new(SharedRouting {
+            mode: OutputRoutingMode::SplitLeftRight,
+            master_gain: 1.0,
+        }));
+        let mut state = MixerState::new_for_test(song, sr, producer);
+
+        // Add Worship Drum Loop Session starting on Quiet
+        state.handle_command(
+            EngineCommand::AddStandaloneSetlistSlot {
+                title: "Worship Session".into(),
+                slot_kind: SetlistSlotKind::PercussionGroove,
+                key: "G".into(),
+                bpm: 120.0,
+                time_signature: [4, 4],
+                section_id: None,
+                insert_at: None,
+                percussion_style: Some(PercussionStyle::Worship44),
+                starting_loop_section_id: Some("quiet".into()),
+                ambient_pad_enabled: None,
+                percussion_lock: None,
+            },
+            &shared,
+        );
+        state.handle_command(EngineCommand::SelectSetlistSlot(0), &shared);
+        assert_eq!(state.active_slot_kind(), SetlistSlotKind::PercussionGroove);
+        assert!(state.percussion.loop_session_active);
+        assert_eq!(state.percussion.active_loop_section_id().as_deref(), Some("quiet"));
+        assert_eq!(state.percussion.loop_sections.len(), 4);
+
+        // Start playback and track every single beat index across instant switches and 8-bar wrap
+        state.handle_command(EngineCommand::Play, &shared);
+
+        let mut seen_beats: Vec<i64> = Vec::new();
+        let record_beat = |state: &MixerState, seen: &mut Vec<i64>| {
+            if let Some(b) = state.last_beat_index {
+                if seen.last().copied() != Some(b) {
+                    seen.push(b);
+                }
+            }
+        };
+
+        // Render 1.5 beats in Quiet (0.75 sec at 120 BPM = 36,000 frames)
+        for _ in 0..70 {
+            let _ = state.render_block(512);
+            record_beat(&state, &mut seen_beats);
+        }
+
+        // Switch IMMEDIATELY mid-bar to Full via unified QueueSectionBySlot(3) (same as keyboard '4' / MIDI)
+        state.handle_command(EngineCommand::QueueSectionBySlot(3), &shared);
+        assert_eq!(state.percussion.active_loop_section_id().as_deref(), Some("full"));
+
+        // Render another 2.5 beats in Full
+        for _ in 0..120 {
+            let _ = state.render_block(512);
+            record_beat(&state, &mut seen_beats);
+        }
+
+        // Switch immediately back down to Quiet via SelectLoopSectionById
+        state.handle_command(EngineCommand::SelectLoopSectionById("quiet".into()), &shared);
+        assert_eq!(state.percussion.active_loop_section_id().as_deref(), Some("quiet"));
+
+        // Render across an entire 8-bar wrap (36+ beats total) to confirm continuous looping
+        for _ in 0..1600 {
+            let _ = state.render_block(512);
+            record_beat(&state, &mut seen_beats);
+        }
+
+        assert!(
+            seen_beats.len() >= 34,
+            "Expected continuous playback past 8 bars (32 beats), saw {} beats",
+            seen_beats.len()
+        );
+        for w in seen_beats.windows(2) {
+            assert_eq!(
+                w[1],
+                w[0] + 1,
+                "Metronome beat count must never break, skip, or repeat across section switches or wraps: {:?}",
+                w
+            );
+        }
+
+        // Test NextSection / PrevSection stepping in NextBar quantized mode
+        state.handle_command(EngineCommand::SetLoopSwitchTiming(LoopSwitchTiming::NextBar), &shared);
+        state.handle_command(EngineCommand::NextSection, &shared);
+        assert_eq!(state.percussion.armed_loop_section_id().as_deref(), Some("groove"));
+        // Render 1.25 bars (~2.5s = ~240 blocks of 512) -> must commit to Groove on Beat 1
+        for _ in 0..240 {
+            let _ = state.render_block(512);
+        }
+        assert_eq!(state.percussion.active_loop_section_id().as_deref(), Some("groove"));
+        assert_eq!(state.percussion.armed_loop_section_id(), None);
+    }
+
+    #[test]
+    fn test_legacy_percussion_lock_deserializes_with_default_loop_session_fields() {
+        let legacy_json = r#"{
+            "mode": "PercussionOnly",
+            "style": "Afrobeat",
+            "intensity": "High",
+            "gain": 0.9,
+            "iem_send": 0.1,
+            "follow_sections": true,
+            "room_mix": 0.24
+        }"#;
+        let lock: PercussionLockConfig =
+            serde_json::from_str(legacy_json).expect("legacy PercussionLockConfig must deserialize");
+        assert!(lock.loop_sections.is_empty());
+        assert_eq!(lock.loop_switch_timing, LoopSwitchTiming::Instant);
+        assert!(lock.loop_transition_accent);
+        assert!(lock.loop_session_id.is_none());
+        assert!(lock.loop_session_name.is_none());
+    }
+
+    #[test]
+    fn test_add_standalone_loop_song_with_session_lock_and_inline_updates() {
+        use crate::percussion_patterns::{CustomPatternHit, HitVariant};
+
+        let sr = 48_000u32;
+        let song = generate_demo_song(sr);
+        let (producer, _consumer) = RingBuffer::<BusFrame>::new(4096);
+        let shared = Arc::new(RwLock::new(SharedRouting {
+            mode: OutputRoutingMode::SplitLeftRight,
+            master_gain: 1.0,
+        }));
+        let mut state = MixerState::new_for_test(song, sr, producer);
+
+        let session_quiet_pat = CustomPercussionPattern {
+            id: "alujo-session-quiet".into(),
+            name: "Alujo Quiet".into(),
+            steps_per_bar: 16,
+            bars_in_cycle: 1,
+            swing: 0.02,
+            is_compound: false,
+            time_signature: None,
+            hits: vec![CustomPatternHit {
+                step: 0,
+                instrument: PercussionInstrument::Kick,
+                velocity: 0.92,
+                variant: HitVariant::Standard,
+                min_intensity: GrooveIntensity::Low,
+            }],
+        };
+        let mut sections = default_loop_sections();
+        sections[0].custom_pattern = Some(session_quiet_pat);
+
+        let initial_lock = PercussionLockConfig {
+            mode: PercussionMode::PercussionOnly,
+            style: PercussionStyle::AlujoPraise,
+            intensity: GrooveIntensity::Low,
+            loop_sections: sections,
+            active_loop_section_id: Some("quiet".into()),
+            loop_session_id: Some("sunday-alujo".into()),
+            loop_session_name: Some("Sunday Alujo".into()),
+            ..Default::default()
+        };
+
+        state.handle_command(
+            EngineCommand::AddStandaloneSetlistSlot {
+                title: "Praise Medley".into(),
+                slot_kind: SetlistSlotKind::PercussionGroove,
+                key: "G".into(),
+                bpm: 124.0,
+                time_signature: [4, 4],
+                section_id: None,
+                insert_at: None,
+                percussion_style: None,
+                starting_loop_section_id: Some("quiet".into()),
+                ambient_pad_enabled: Some(false),
+                percussion_lock: Some(initial_lock),
+            },
+            &shared,
+        );
+
+        assert_eq!(state.setlist_items.len(), 1);
+        assert!(state.setlist_items[0].song_dir.is_none());
+        assert_eq!(
+            state.setlist_items[0].slot_kind,
+            SetlistSlotKind::PercussionGroove
+        );
+        assert!(!state.setlist_items[0].ambient_pad_enabled);
+        assert_eq!(
+            state.setlist_items[0]
+                .percussion_lock
+                .as_ref()
+                .and_then(|l| l.loop_session_id.as_deref()),
+            Some("sunday-alujo")
+        );
+
+        state.handle_command(EngineCommand::SelectSetlistSlot(0), &shared);
+        assert!(state.song.stems.is_empty());
+        assert_eq!(state.song.manifest.original_key, "G");
+        assert!(!state.pad.enabled);
+        assert_eq!(
+            state.percussion.active_loop_session_id.as_deref(),
+            Some("sunday-alujo")
+        );
+
+        // Render audio to confirm zero-stem loop song outputs percussion energy
+        state.handle_command(EngineCommand::Play, &shared);
+        let mut energy = 0.0_f32;
+        for _ in 0..8 {
+            for f in state.render_block(512) {
+                energy += f.music_l.abs() + f.music_r.abs();
+            }
+        }
+        assert!(energy > 0.5, "Standalone loop song must render percussion audio");
+
+        // Inline update: rename, change Major G -> Minor Em, change meter & BPM
+        state.handle_command(
+            EngineCommand::UpdateSetlistSlotConfig {
+                slot: 0,
+                title: Some("New Praise Song".into()),
+                original_key: Some("Em".into()),
+                time_signature: Some([6, 8]),
+                key_shift_semitones: None,
+                bpm_override: Some(Some(130.0)),
+                transition_mode: None,
+                crossfade_sec: None,
+                ambient_pad_enabled: None,
+                pad_key_override: None,
+                pad_lock: None,
+                click_mode: None,
+                section_id: None,
+                percussion_lock: None,
+            },
+            &shared,
+        );
+
+        assert_eq!(state.song.manifest.title, "New Praise Song");
+        assert_eq!(state.song.manifest.original_key, "Em");
+        assert_eq!(state.pad.current_key(), "Em");
+        assert!(state.pad.is_minor());
+        assert_eq!(state.song.manifest.beats_per_bar(), 6);
+        assert_eq!(state.current_bpm, 130.0);
+
+        // Swap attached loop: session -> single custom loop -> built-in style
+        let single_custom = CustomPercussionPattern {
+            id: "pocket-custom".into(),
+            name: "Pocket Custom".into(),
+            steps_per_bar: 16,
+            bars_in_cycle: 1,
+            swing: 0.0,
+            is_compound: false,
+            time_signature: None,
+            hits: vec![CustomPatternHit {
+                step: 0,
+                instrument: PercussionInstrument::Snare,
+                velocity: 0.88,
+                variant: HitVariant::Standard,
+                min_intensity: GrooveIntensity::Low,
+            }],
+        };
+        let cleared_sections: Vec<LoopSectionDef> = default_loop_sections()
+            .into_iter()
+            .map(|mut s| {
+                s.custom_pattern = None;
+                s
+            })
+            .collect();
+        state.handle_command(
+            EngineCommand::UpdateSetlistSlotConfig {
+                slot: 0,
+                title: None,
+                original_key: None,
+                time_signature: None,
+                key_shift_semitones: None,
+                bpm_override: None,
+                transition_mode: None,
+                crossfade_sec: None,
+                ambient_pad_enabled: None,
+                pad_key_override: None,
+                pad_lock: None,
+                click_mode: None,
+                section_id: None,
+                percussion_lock: Some(Some(PercussionLockConfig {
+                    mode: PercussionMode::PercussionOnly,
+                    style: PercussionStyle::FunkPocket,
+                    intensity: GrooveIntensity::Medium,
+                    custom_pattern: Some(single_custom),
+                    loop_sections: cleared_sections,
+                    active_loop_section_id: Some("groove".into()),
+                    loop_session_id: None,
+                    loop_session_name: None,
+                    ..Default::default()
+                })),
+            },
+            &shared,
+        );
+        assert_eq!(
+            state.percussion.custom_pattern.as_ref().map(|p| p.id.as_str()),
+            Some("pocket-custom")
+        );
+        assert!(state.percussion.active_loop_session_id.is_none());
+        assert!(state
+            .percussion
+            .loop_sections
+            .iter()
+            .all(|s| s.custom_pattern.is_none()));
+
+        // Switch active slot to built-in style via SetPercussionStyle -> clears custom & section patterns
+        state.handle_command(
+            EngineCommand::SetPercussionStyle(PercussionStyle::Worship68),
+            &shared,
+        );
+        assert_eq!(state.percussion.style, PercussionStyle::Worship68);
+        assert!(state.percussion.custom_pattern.is_none());
+        assert!(state
+            .setlist_items[0]
+            .percussion_lock
+            .as_ref()
+            .unwrap()
+            .loop_sections
+            .iter()
+            .all(|s| s.custom_pattern.is_none()));
+
+        // Round-trip SetlistManifest JSON serialization & LoadSetlist
+        let manifest = SetlistManifest {
+            id: "roundtrip-set".into(),
+            name: "Roundtrip Set".into(),
+            sections: Vec::new(),
+            items: state.setlist_items.clone(),
+            mixer: None,
+        };
+        manifest.validate().expect("valid manifest");
+        let json = serde_json::to_string(&manifest).expect("serialize setlist");
+        let reloaded: SetlistManifest = serde_json::from_str(&json).expect("deserialize setlist");
+        state.handle_command(EngineCommand::LoadSetlist(reloaded), &shared);
+        assert_eq!(
+            state.setlist_items[0].title.as_deref(),
+            Some("New Praise Song")
+        );
+        assert_eq!(state.setlist_items[0].original_key.as_deref(), Some("Em"));
+        assert_eq!(state.setlist_items[0].time_signature, Some([6, 8]));
+        assert_eq!(
+            state.setlist_items[0]
+                .percussion_lock
+                .as_ref()
+                .map(|l| l.style),
+            Some(PercussionStyle::Worship68)
+        );
+    }
+
+    #[test]
+    fn test_batch_update_setlist_slots_with_drum_loop_session() {
+        use crate::percussion_patterns::{CustomPatternHit, HitVariant};
+
+        let sr = 48_000u32;
+        let (producer, _consumer) = RingBuffer::<BusFrame>::new(4096);
+        let mut state = MixerState::new_for_test(generate_demo_song(sr), sr, producer);
+        let shared = Arc::new(RwLock::new(SharedRouting {
+            mode: OutputRoutingMode::SplitLeftRight,
+            master_gain: 1.0,
+        }));
+
+        state.handle_command(
+            EngineCommand::AddStandaloneSetlistSlot {
+                title: "Song 1".into(),
+                slot_kind: SetlistSlotKind::PercussionGroove,
+                key: "G".into(),
+                bpm: 120.0,
+                time_signature: [4, 4],
+                section_id: None,
+                insert_at: None,
+                percussion_style: None,
+                starting_loop_section_id: None,
+                ambient_pad_enabled: None,
+                percussion_lock: None,
+            },
+            &shared,
+        );
+        state.handle_command(EngineCommand::SelectSetlistSlot(0), &shared);
+
+        let mut secs = default_loop_sections();
+        secs[0].custom_pattern = Some(CustomPercussionPattern {
+            id: "sess-quiet".into(),
+            name: "Sess Quiet".into(),
+            steps_per_bar: 16,
+            bars_in_cycle: 1,
+            swing: 0.0,
+            is_compound: false,
+            time_signature: None,
+            hits: vec![CustomPatternHit {
+                step: 0,
+                instrument: PercussionInstrument::Kick,
+                velocity: 0.9,
+                variant: HitVariant::Standard,
+                min_intensity: GrooveIntensity::Low,
+            }],
+        });
+
+        let session = DrumLoopSessionPreset {
+            id: "lagos-praise".into(),
+            name: "Lagos Praise".into(),
+            style: PercussionStyle::AlujoPraise,
+            bpm: 128.0,
+            time_signature: [4, 4],
+            active_instruments: vec![PercussionInstrument::Kick],
+            kit_dir: None,
+            kit_name: None,
+            room_mix: 0.3,
+            loop_switch_timing: LoopSwitchTiming::Instant,
+            loop_transition_accent: true,
+            channels: default_percussion_channels(),
+            sections: secs,
+        };
+
+        state.handle_command(
+            EngineCommand::BatchUpdateSetlistSlots(SetlistBatchPatch {
+                slots: vec![0],
+                percussion_drum_session: Some(session),
+                ..Default::default()
+            }),
+            &shared,
+        );
+
+        let lock = state.setlist_items[0].percussion_lock.as_ref().unwrap();
+        assert_eq!(lock.loop_session_id.as_deref(), Some("lagos-praise"));
+        assert_eq!(lock.loop_session_name.as_deref(), Some("Lagos Praise"));
+        assert!(lock.loop_sections[0].custom_pattern.is_some());
+        assert_eq!(
+            state.percussion.active_loop_session_id.as_deref(),
+            Some("lagos-praise")
+        );
+
+        // Replacing with built-in style clears per-section custom patterns & session ID
+        state.handle_command(
+            EngineCommand::BatchUpdateSetlistSlots(SetlistBatchPatch {
+                slots: vec![0],
+                percussion_style: Some(PercussionStyle::HighlifePraise),
+                percussion_custom_pattern: Some(None),
+                ..Default::default()
+            }),
+            &shared,
+        );
+        let updated = state.setlist_items[0].percussion_lock.as_ref().unwrap();
+        assert_eq!(updated.style, PercussionStyle::HighlifePraise);
+        assert!(updated.loop_session_id.is_none());
+        assert!(updated.loop_session_name.is_none());
+        assert!(updated
+            .loop_sections
+            .iter()
+            .all(|s| s.custom_pattern.is_none()));
+        assert!(state.percussion.active_loop_session_id.is_none());
+    }
+
+    #[test]
+    fn test_custom_pattern_time_signature_and_audition_beats_per_bar() {
+        use crate::percussion_patterns::CustomPatternHit;
+
+        let waltz_pat = CustomPercussionPattern {
+            id: "waltz-34".into(),
+            name: "Waltz 3/4".into(),
+            steps_per_bar: 12,
+            bars_in_cycle: 1,
+            swing: 0.0,
+            is_compound: false,
+            time_signature: Some([3, 4]),
+            hits: vec![
+                CustomPatternHit {
+                    step: 0,
+                    instrument: PercussionInstrument::Kick,
+                    velocity: 0.95,
+                    variant: HitVariant::Accent,
+                    min_intensity: GrooveIntensity::Low,
+                },
+                CustomPatternHit {
+                    step: 4, // Beat 2 in 3/4 with 16th subdivision (12 steps / bar)
+                    instrument: PercussionInstrument::Snare,
+                    velocity: 0.85,
+                    variant: HitVariant::Standard,
+                    min_intensity: GrooveIntensity::Low,
+                },
+            ],
+        };
+        let encoded = serde_json::to_string(&waltz_pat).expect("serialize waltz pattern");
+        let decoded: CustomPercussionPattern =
+            serde_json::from_str(&encoded).expect("deserialize waltz pattern");
+        assert_eq!(decoded.time_signature, Some([3, 4]));
+
+        let legacy_json = r#"{
+            "id": "legacy",
+            "name": "Legacy",
+            "steps_per_bar": 16,
+            "bars_in_cycle": 1,
+            "swing": 0.0,
+            "is_compound": false,
+            "hits": []
+        }"#;
+        let legacy: CustomPercussionPattern =
+            serde_json::from_str(legacy_json).expect("deserialize legacy pattern");
+        assert_eq!(legacy.time_signature, None);
+
+        let sr = 48_000;
+        let (producer, _consumer) = RingBuffer::<BusFrame>::new(4096);
+        let shared = Arc::new(RwLock::new(SharedRouting {
+            mode: OutputRoutingMode::SplitLeftRight,
+            master_gain: 1.0,
+        }));
+        let song = generate_demo_song(sr);
+        let snap = Arc::new(RwLock::new(build_snapshot(
+            &song,
+            "Test",
+            sr,
+            2,
+            OutputRoutingMode::SplitLeftRight,
+        )));
+        let mut state = MixerState::new_for_test(song, sr, producer);
+        state.handle_command(
+            EngineCommand::SetCustomPercussionPattern(Some(waltz_pat)),
+            &shared,
+        );
+        state.handle_command(
+            EngineCommand::StartPercussionAudition {
+                bpm: 96.0,
+                beats_per_bar: 3,
+                with_click: true,
+            },
+            &shared,
+        );
+        state.publish_snapshot(&snap, &shared);
+        assert_eq!(snap.read().unwrap().percussion_audition_bpb, 3);
+
+        // Beat 2 (continuous_beat = 1.0 of 3 beats) triggers step 4 of the 12-step 3/4 pattern
+        state.percussion.advance_and_trigger_step_forced(1.0, 3, true);
+        assert_eq!(state.percussion.current_step_in_cycle, Some(4));
     }
 }

@@ -403,15 +403,28 @@
   <!-- Main Workspace -->
   @if (workspaceMode() === 'studio') {
     <main class="flex-1 p-4">
-      <app-setlist-studio
-        (openInWorkbench)="openSongDirInWorkbench($event)"
-        (newInWorkbench)="setWorkspaceMode('workbench')"
-        (goLive)="setWorkspaceMode('stage')"
-      />
+      @defer (when workspaceMode() === 'studio'; prefetch on idle) {
+        <app-setlist-studio
+          (openInWorkbench)="openSongDirInWorkbench($event)"
+          (openInLoopStudio)="openSlotInLoopStudio($event)"
+          (newInWorkbench)="setWorkspaceMode('workbench')"
+          (goLive)="setWorkspaceMode('stage')"
+        />
+      } @placeholder {
+        <div class="text-xs text-zinc-400 p-4">Loading Setlist Studio...</div>
+      }
     </main>
   } @else if (workspaceMode() === 'loops') {
     <main class="flex-1 p-4">
-      <app-loop-studio (goToStage)="setWorkspaceMode('stage')" />
+      @defer (when workspaceMode() === 'loops'; prefetch on idle) {
+        <app-loop-studio
+          [targetSetlistSlot]="loopStudioTargetSlot()"
+          (returnToSetlistStudio)="returnFromLoopStudio()"
+          (goToStage)="setWorkspaceMode('stage')"
+        />
+      } @placeholder {
+        <div class="text-xs text-zinc-400 p-4">Loading Loop Studio...</div>
+      }
     </main>
   } @else if (workspaceMode() === 'workbench') {
     <main class="flex-1 p-4">
@@ -431,82 +444,162 @@
       <div hlmCard class="bg-zinc-900 border-zinc-800" data-testid="dynamic-sections-card">
         <div hlmCardHeader class="flex flex-col gap-3 pb-3">
           <div class="flex flex-row flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 hlmCardTitle class="text-base">Dynamic Song Sections</h2>
-              <p hlmCardDescription class="text-xs text-zinc-400">
-                Tap any section (or press keys 1–9) to queue a quantized transition.
-              </p>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-2">
-              <!-- Jump Quantize Mode -->
-              <div class="inline-flex rounded-md border border-zinc-800 bg-zinc-950 p-0.5 text-xs">
-                <button
-                  type="button"
-                  [disabled]="liveLock()"
-                  class="px-2.5 py-1 rounded-sm transition-colors disabled:opacity-50"
-                  [class]="snap().quantize_mode === 'NextBar' ? 'bg-zinc-800 text-zinc-100 font-medium' : 'text-zinc-400 hover:text-zinc-200'"
-                  (click)="onQuantizeChange('NextBar')"
-                >
-                  Next Bar
-                </button>
-                <button
-                  type="button"
-                  [disabled]="liveLock()"
-                  class="px-2.5 py-1 rounded-sm transition-colors disabled:opacity-50"
-                  [class]="snap().quantize_mode === 'EndOfSection' ? 'bg-zinc-800 text-zinc-100 font-medium' : 'text-zinc-400 hover:text-zinc-200'"
-                  (click)="onQuantizeChange('EndOfSection')"
-                >
-                  End of Section
-                </button>
+            @if (isDrumLoopSession()) {
+              <div>
+                <div class="flex items-center gap-2">
+                  <h2 hlmCardTitle class="text-base" data-testid="drum-loop-sections-heading">
+                    Drum Loop Sections
+                  </h2>
+                  <span
+                    class="inline-flex items-center rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300"
+                    title="Drum Loop Sessions repeat continuously until stopped or changed"
+                  >
+                    Looping Until Stop
+                  </span>
+                </div>
+                <p hlmCardDescription class="text-xs text-zinc-400">
+                  Tap any loop section (or keys 1–9 / MIDI) — switches seamlessly with zero metronome break.
+                </p>
               </div>
 
-              <!-- Loop Section Toggle -->
-              <div class="inline-flex items-center gap-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <!-- Seamless Switch Timing: Instant (Phase-Locked) vs Next Bar -->
+                <div
+                  class="inline-flex rounded-md border border-zinc-800 bg-zinc-950 p-0.5 text-xs"
+                  role="group"
+                  aria-label="Loop Section Switch Timing"
+                >
+                  <button
+                    type="button"
+                    data-testid="loop-switch-instant"
+                    [disabled]="liveLock()"
+                    class="px-2.5 py-1 rounded-sm transition-colors disabled:opacity-50"
+                    [class]="snap().loop_switch_timing === 'Instant' ? 'bg-emerald-500/25 text-emerald-200 font-medium' : 'text-zinc-400 hover:text-zinc-200'"
+                    title="Switch immediately at the exact current beat phase without breaking the metronome"
+                    (click)="onLoopSwitchTimingChange('Instant')"
+                  >
+                    Instant
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="loop-switch-nextbar"
+                    [disabled]="liveLock()"
+                    class="px-2.5 py-1 rounded-sm transition-colors disabled:opacity-50"
+                    [class]="snap().loop_switch_timing === 'NextBar' ? 'bg-amber-500/25 text-amber-200 font-medium' : 'text-zinc-400 hover:text-zinc-200'"
+                    title="Arm the target section and switch cleanly on Beat 1 of the next bar"
+                    (click)="onLoopSwitchTimingChange('NextBar')"
+                  >
+                    Next Bar
+                  </button>
+                </div>
+
+                <!-- Optional Transition Polish Accent -->
                 <button
                   hlmBtn
                   type="button"
                   size="sm"
-                  (click)="onToggleLoop()"
-                  [class]="snap().loop_enabled
-                    ? 'bg-amber-500 text-zinc-950 hover:bg-amber-400 font-semibold'
-                    : 'border border-zinc-700 bg-zinc-950 text-zinc-200 hover:bg-zinc-800'"
+                  data-testid="loop-transition-accent-toggle"
+                  [attr.aria-pressed]="snap().loop_transition_accent"
+                  title="Play a subtle Beat-1 cymbal swell accent when stepping up to a higher-energy section"
+                  (click)="onToggleLoopTransitionAccent()"
+                  [class]="snap().loop_transition_accent
+                    ? 'border border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 font-semibold'
+                    : 'border border-zinc-700 bg-zinc-950 text-zinc-400 hover:text-zinc-200'"
                 >
-                  {{ snap().loop_enabled ? 'LOOPING SECTION (L)' : 'Loop Section (L)' }}
+                  {{ snap().loop_transition_accent ? 'Accent: ON' : 'Accent: OFF' }}
                 </button>
-                @if (stage.midiAssignMode() && stage.bindingLabelFor({ type: 'LoopToggle' }); as loopBind) {
-                  <span hlmBadge variant="outline" class="border-amber-500/40 text-amber-300 text-[10px] gap-1">
-                    <span>{{ loopBind }}</span>
-                    <button
-                      type="button"
-                      data-testid="midi-unassign-looptoggle"
-                      aria-label="Unassign MIDI from Loop Section"
-                      title="Unassign MIDI"
-                      class="rounded px-1 text-rose-300 hover:bg-rose-500/20 hover:text-rose-200"
-                      (click)="unassignMidi({ type: 'LoopToggle' }, $event)"
-                    >
-                      ×
-                    </button>
-                  </span>
+
+                @if (!liveLock()) {
+                  <button
+                    hlmBtn
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    data-testid="loop-sections-customize-btn"
+                    (click)="onToggleLoopSectionEditor()"
+                  >
+                    {{ loopSectionEditorOpen() ? 'Done' : 'Customize' }}
+                  </button>
                 }
               </div>
+            } @else {
+              <div>
+                <h2 hlmCardTitle class="text-base">Dynamic Song Sections</h2>
+                <p hlmCardDescription class="text-xs text-zinc-400">
+                  Tap any section (or press keys 1–9) to queue a quantized transition.
+                </p>
+              </div>
 
-              <!-- Continue Track / Percussion Until Stopped Toggle -->
-              <button
-                hlmBtn
-                type="button"
-                size="sm"
-                data-testid="live-continue-track-toggle"
-                (click)="onToggleContinueTrack()"
-                [attr.aria-pressed]="snap().continue_until_stopped"
-                title="Keep backing track & percussion looping seamlessly until stopped or manually changed"
-                [class]="snap().continue_until_stopped
-                  ? 'bg-emerald-500 text-zinc-950 hover:bg-emerald-400 font-semibold'
-                  : 'border border-zinc-700 bg-zinc-950 text-zinc-200 hover:bg-zinc-800'"
-              >
-                {{ snap().continue_until_stopped ? 'CONTINUING UNTIL STOP' : 'Continue Track' }}
-              </button>
-            </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <!-- Jump Quantize Mode -->
+                <div class="inline-flex rounded-md border border-zinc-800 bg-zinc-950 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    [disabled]="liveLock()"
+                    class="px-2.5 py-1 rounded-sm transition-colors disabled:opacity-50"
+                    [class]="snap().quantize_mode === 'NextBar' ? 'bg-zinc-800 text-zinc-100 font-medium' : 'text-zinc-400 hover:text-zinc-200'"
+                    (click)="onQuantizeChange('NextBar')"
+                  >
+                    Next Bar
+                  </button>
+                  <button
+                    type="button"
+                    [disabled]="liveLock()"
+                    class="px-2.5 py-1 rounded-sm transition-colors disabled:opacity-50"
+                    [class]="snap().quantize_mode === 'EndOfSection' ? 'bg-zinc-800 text-zinc-100 font-medium' : 'text-zinc-400 hover:text-zinc-200'"
+                    (click)="onQuantizeChange('EndOfSection')"
+                  >
+                    End of Section
+                  </button>
+                </div>
+
+                <!-- Loop Section Toggle -->
+                <div class="inline-flex items-center gap-1">
+                  <button
+                    hlmBtn
+                    type="button"
+                    size="sm"
+                    (click)="onToggleLoop()"
+                    [class]="snap().loop_enabled
+                      ? 'bg-amber-500 text-zinc-950 hover:bg-amber-400 font-semibold'
+                      : 'border border-zinc-700 bg-zinc-950 text-zinc-200 hover:bg-zinc-800'"
+                  >
+                    {{ snap().loop_enabled ? 'LOOPING SECTION (L)' : 'Loop Section (L)' }}
+                  </button>
+                  @if (stage.midiAssignMode() && stage.bindingLabelFor({ type: 'LoopToggle' }); as loopBind) {
+                    <span hlmBadge variant="outline" class="border-amber-500/40 text-amber-300 text-[10px] gap-1">
+                      <span>{{ loopBind }}</span>
+                      <button
+                        type="button"
+                        data-testid="midi-unassign-looptoggle"
+                        aria-label="Unassign MIDI from Loop Section"
+                        title="Unassign MIDI"
+                        class="rounded px-1 text-rose-300 hover:bg-rose-500/20 hover:text-rose-200"
+                        (click)="unassignMidi({ type: 'LoopToggle' }, $event)"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  }
+                </div>
+
+                <!-- Continue Track / Percussion Until Stopped Toggle -->
+                <button
+                  hlmBtn
+                  type="button"
+                  size="sm"
+                  data-testid="live-continue-track-toggle"
+                  (click)="onToggleContinueTrack()"
+                  [attr.aria-pressed]="snap().continue_until_stopped"
+                  title="Keep backing track & percussion looping seamlessly until stopped or manually changed"
+                  [class]="snap().continue_until_stopped
+                    ? 'bg-emerald-500 text-zinc-950 hover:bg-emerald-400 font-semibold'
+                    : 'border border-zinc-700 bg-zinc-950 text-zinc-200 hover:bg-zinc-800'"
+                >
+                  {{ snap().continue_until_stopped ? 'CONTINUING UNTIL STOP' : 'Continue Track' }}
+                </button>
+              </div>
+            }
           </div>
 
           @let curSongTitle = activeSetlistItem()?.title || snap().song_title || 'No Song Loaded';
@@ -539,6 +632,14 @@
               </span>
             </div>
             <div class="flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-zinc-300 shrink-0">
+              @if (isDrumLoopSession()) {
+                <span
+                  data-testid="drum-loop-active-style-pill"
+                  class="rounded border border-orange-500/40 bg-orange-500/15 px-1.5 py-0.5 text-orange-200 font-sans font-semibold"
+                >
+                  {{ activeLoopStyleLabel() }}
+                </span>
+              }
               @if (snap().active_setlist_slot !== null && snap().setlist_items.length > 0) {
                 <span class="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-zinc-200">
                   Song {{ (snap().active_setlist_slot ?? 0) + 1 }} / {{ snap().setlist_items.length }}
@@ -554,83 +655,281 @@
           </div>
         </div>
 
-        <div hlmCardContent>
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            @for (section of snap().sections; track section.id; let idx = $index) {
-              @let isActive = snap().active_section_id === section.id;
-              @let isArmed = snap().armed_section_id === section.id;
-              @let sectionBind = stage.midiAssignMode() ? stage.bindingLabelFor({ type: 'SectionByName', value: section.name }) : null;
-              <div
-                class="relative rounded-xl border transition-all"
-                [class]="isArmed
-                  ? 'border-amber-400 bg-amber-500/20 ring-2 ring-amber-400/50 animate-pulse'
-                  : isActive
-                    ? 'border-emerald-500 bg-emerald-500/15 ring-1 ring-emerald-500/40'
-                    : 'border-zinc-800 bg-zinc-950/80 hover:border-zinc-700 hover:bg-zinc-900'"
-              >
-                <button
-                  type="button"
-                  (click)="onSectionTap(section.id, section.name, idx)"
-                  class="w-full h-full rounded-xl p-4 text-left cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-amber-400"
+        <div hlmCardContent class="space-y-3">
+          @if (isDrumLoopSession()) {
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3" data-testid="drum-loop-sections-grid">
+              @for (section of snap().loop_sections; track section.id; let idx = $index) {
+                @let isActive = snap().active_loop_section_id === section.id;
+                @let isArmed = snap().armed_loop_section_id === section.id;
+                @let loopBind = stage.midiAssignMode() ? stage.bindingLabelFor({ type: 'LoopSectionBySlot', value: idx }) : null;
+                <div
+                  class="relative rounded-xl border transition-all"
+                  [class]="isArmed
+                    ? 'border-amber-400 bg-amber-500/20 ring-2 ring-amber-400/50 animate-pulse'
+                    : isActive
+                      ? 'border-emerald-500 bg-emerald-500/15 ring-1 ring-emerald-500/40'
+                      : 'border-zinc-800 bg-zinc-950/80 hover:border-zinc-700 hover:bg-zinc-900'"
                 >
-                  <div class="flex items-center justify-between gap-2 mb-2">
-                    <div class="flex items-center gap-1.5">
-                      <span
-                        class="h-2 w-2 rounded-full"
-                        [class]="section.color === 'emerald'
-                          ? 'bg-emerald-400'
-                          : section.color === 'sky'
-                            ? 'bg-sky-400'
-                            : section.color === 'amber'
-                              ? 'bg-amber-400'
-                              : section.color === 'violet'
-                                ? 'bg-violet-400'
-                                : section.color === 'cyan'
-                                  ? 'bg-cyan-400'
-                                  : section.color === 'rose'
-                                    ? 'bg-rose-400'
-                                    : 'bg-zinc-400'"
-                      ></span>
-                      <span class="text-xs font-mono text-zinc-500">#{{ idx + 1 }}</span>
-                    </div>
-                    @if (isArmed) {
-                      <span hlmBadge class="bg-amber-500 text-zinc-950 text-[10px]">ARMED</span>
-                    } @else if (isActive && snap().is_playing) {
-                      <span hlmBadge class="bg-emerald-500 text-zinc-950 text-[10px]">PLAYING</span>
-                    } @else if (isActive) {
-                      <span hlmBadge variant="secondary" class="text-[10px]">READY</span>
-                    }
-                  </div>
-
-                  <div class="text-lg font-semibold text-zinc-100">{{ section.name }}</div>
-                  <div class="text-xs text-zinc-400 mt-0.5 font-mono tabular-nums">
-                    @if (section.start_sec != null && section.end_sec != null) {
-                      {{ formatTimePrecise(section.start_sec) }}–{{ formatTimePrecise(section.end_sec) }}
-                    } @else {
-                      Bars {{ section.start_bar }}–{{ section.end_bar - 1 }}
-                    }
-                  </div>
-
-                  @if (stage.midiAssignMode()) {
-                    <div class="mt-2 pr-6 text-[10px] font-mono text-amber-300">
-                      {{ sectionBind ?? 'Click to map MIDI' }}
-                    </div>
-                  }
-                </button>
-                @if (sectionBind) {
                   <button
                     type="button"
-                    [attr.aria-label]="'Unassign MIDI from section ' + section.name"
-                    title="Unassign MIDI"
-                    class="absolute bottom-2.5 right-2.5 rounded border border-rose-500/40 bg-zinc-950/90 px-1.5 py-0.5 text-[10px] font-mono text-rose-300 hover:bg-rose-500/20 hover:text-rose-200"
-                    (click)="unassignMidi({ type: 'SectionByName', value: section.name }, $event)"
+                    [attr.data-testid]="'loop-section-pad-' + section.id"
+                    (click)="onLoopSectionTap(section, idx)"
+                    class="w-full h-full rounded-xl p-4 text-left cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-amber-400"
                   >
-                    ×
+                    <div class="flex items-center justify-between gap-2 mb-2">
+                      <div class="flex items-center gap-1.5">
+                        <span
+                          class="h-2 w-2 rounded-full"
+                          [class]="section.color === 'emerald'
+                            ? 'bg-emerald-400'
+                            : section.color === 'sky'
+                              ? 'bg-sky-400'
+                              : section.color === 'amber'
+                                ? 'bg-amber-400'
+                                : section.color === 'violet'
+                                  ? 'bg-violet-400'
+                                  : section.color === 'cyan'
+                                    ? 'bg-cyan-400'
+                                    : section.color === 'rose'
+                                      ? 'bg-rose-400'
+                                      : 'bg-zinc-400'"
+                        ></span>
+                        <span class="text-xs font-mono text-zinc-500">#{{ idx + 1 }}</span>
+                      </div>
+                      @if (isArmed) {
+                        <span hlmBadge class="bg-amber-500 text-zinc-950 text-[10px]">ARMED</span>
+                      } @else if (isActive && snap().is_playing) {
+                        <span hlmBadge class="bg-emerald-500 text-zinc-950 text-[10px]">PLAYING</span>
+                      } @else if (isActive) {
+                        <span hlmBadge variant="secondary" class="text-[10px]">READY</span>
+                      }
+                    </div>
+
+                    <div class="text-lg font-semibold text-zinc-100">{{ section.name }}</div>
+                    <div class="text-xs text-zinc-400 mt-0.5 font-mono tabular-nums truncate">
+                      {{ loopSectionSummary(section) }}
+                    </div>
+
+                    @if (stage.midiAssignMode()) {
+                      <div class="mt-2 pr-6 text-[10px] font-mono text-amber-300">
+                        {{ loopBind ?? 'Click to map MIDI' }}
+                      </div>
+                    }
                   </button>
-                }
+                  @if (loopBind) {
+                    <button
+                      type="button"
+                      [attr.aria-label]="'Unassign MIDI from loop section ' + section.name"
+                      title="Unassign MIDI"
+                      class="absolute bottom-2.5 right-2.5 rounded border border-rose-500/40 bg-zinc-950/90 px-1.5 py-0.5 text-[10px] font-mono text-rose-300 hover:bg-rose-500/20 hover:text-rose-200"
+                      (click)="unassignMidi({ type: 'LoopSectionBySlot', value: idx }, $event)"
+                    >
+                      ×
+                    </button>
+                  }
+                </div>
+              }
+            </div>
+
+            @if (loopSectionEditorOpen() && !liveLock()) {
+              <div
+                data-testid="loop-sections-editor-drawer"
+                class="rounded-lg border border-zinc-700 bg-zinc-950/90 p-3 space-y-2.5 text-xs"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="font-semibold text-zinc-200">Customize Loop Sections</div>
+                  <div class="flex items-center gap-1.5">
+                    <button
+                      hlmBtn
+                      variant="outline"
+                      size="xs"
+                      type="button"
+                      data-testid="loop-sections-add-btn"
+                      [disabled]="loopSectionsDraft().length >= 9"
+                      (click)="onAddLoopSectionDraft()"
+                    >
+                      + Add Section
+                    </button>
+                    <button
+                      hlmBtn
+                      variant="ghost"
+                      size="xs"
+                      type="button"
+                      (click)="onResetLoopSectionsDraft()"
+                    >
+                      Reset 4 Defaults
+                    </button>
+                    <button
+                      hlmBtn
+                      size="xs"
+                      type="button"
+                      data-testid="loop-sections-save-btn"
+                      class="bg-emerald-500 text-zinc-950 hover:bg-emerald-400 font-semibold"
+                      (click)="onSaveLoopSectionsDraft()"
+                    >
+                      Save Sections
+                    </button>
+                  </div>
+                </div>
+
+                <div class="space-y-2">
+                  @for (sec of loopSectionsDraft(); track sec.id; let i = $index) {
+                    <div class="rounded-md border border-zinc-800 bg-zinc-900/70 p-2 space-y-1.5">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-mono text-zinc-500 w-5">#{{ i + 1 }}</span>
+                        <input
+                          type="text"
+                          aria-label="Loop Section Name"
+                          class="flex-1 min-w-[110px] rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-100"
+                          [ngModel]="sec.name"
+                          (ngModelChange)="onUpdateLoopSectionDraft(i, { name: $event })"
+                        />
+                        <select
+                          aria-label="Loop Section Intensity"
+                          class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-100"
+                          [ngModel]="sec.intensity"
+                          (ngModelChange)="onUpdateLoopSectionDraft(i, { intensity: $event })"
+                        >
+                          <option value="Low">Low</option>
+                          <option value="Medium">Medium</option>
+                          <option value="High">High</option>
+                        </select>
+                        <select
+                          aria-label="Loop Section Color"
+                          class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-100"
+                          [ngModel]="sec.color || 'cyan'"
+                          (ngModelChange)="onUpdateLoopSectionDraft(i, { color: $event })"
+                        >
+                          <option value="cyan">Cyan</option>
+                          <option value="emerald">Emerald</option>
+                          <option value="amber">Amber</option>
+                          <option value="rose">Rose</option>
+                          <option value="violet">Violet</option>
+                          <option value="sky">Sky</option>
+                        </select>
+                        <label class="inline-flex items-center gap-1 text-[11px] text-zinc-400">
+                          <span>Level</span>
+                          <input
+                            type="number"
+                            min="35"
+                            max="125"
+                            step="5"
+                            class="w-14 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-1 font-mono text-zinc-100"
+                            [ngModel]="(sec.gain_scale * 100) | number: '1.0-0'"
+                            (ngModelChange)="onUpdateLoopSectionDraft(i, { gain_scale: ($event || 100) / 100 })"
+                          />
+                          <span>%</span>
+                        </label>
+                        @if (loopSectionsDraft().length > 1) {
+                          <button
+                            type="button"
+                            class="rounded border border-rose-500/40 px-1.5 py-0.5 text-rose-300 hover:bg-rose-500/20"
+                            title="Remove section"
+                            (click)="onRemoveLoopSectionDraft(i)"
+                          >
+                            ×
+                          </button>
+                        }
+                      </div>
+                      <div class="flex flex-wrap items-center gap-1 pl-7">
+                        <span class="text-[10px] uppercase tracking-wider text-zinc-500 mr-1">Mute in section:</span>
+                        @for (inst of percussionInstrumentMeta; track inst.instrument) {
+                          @let isMutedInSec = (sec.muted_instruments || []).includes(inst.instrument);
+                          <button
+                            type="button"
+                            (click)="onToggleDraftSectionMute(i, inst.instrument)"
+                            class="rounded border px-1.5 py-0.5 text-[10px] font-medium cursor-pointer transition-colors"
+                            [class]="isMutedInSec
+                              ? 'border-rose-500/50 bg-rose-500/20 text-rose-200 line-through'
+                              : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'"
+                          >
+                            {{ inst.shortLabel }}
+                          </button>
+                        }
+                      </div>
+                    </div>
+                  }
+                </div>
               </div>
             }
-          </div>
+          } @else {
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              @for (section of snap().sections; track section.id; let idx = $index) {
+                @let isActive = snap().active_section_id === section.id;
+                @let isArmed = snap().armed_section_id === section.id;
+                @let sectionBind = stage.midiAssignMode() ? stage.bindingLabelFor({ type: 'SectionByName', value: section.name }) : null;
+                <div
+                  class="relative rounded-xl border transition-all"
+                  [class]="isArmed
+                    ? 'border-amber-400 bg-amber-500/20 ring-2 ring-amber-400/50 animate-pulse'
+                    : isActive
+                      ? 'border-emerald-500 bg-emerald-500/15 ring-1 ring-emerald-500/40'
+                      : 'border-zinc-800 bg-zinc-950/80 hover:border-zinc-700 hover:bg-zinc-900'"
+                >
+                  <button
+                    type="button"
+                    (click)="onSectionTap(section.id, section.name, idx)"
+                    class="w-full h-full rounded-xl p-4 text-left cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-amber-400"
+                  >
+                    <div class="flex items-center justify-between gap-2 mb-2">
+                      <div class="flex items-center gap-1.5">
+                        <span
+                          class="h-2 w-2 rounded-full"
+                          [class]="section.color === 'emerald'
+                            ? 'bg-emerald-400'
+                            : section.color === 'sky'
+                              ? 'bg-sky-400'
+                              : section.color === 'amber'
+                                ? 'bg-amber-400'
+                                : section.color === 'violet'
+                                  ? 'bg-violet-400'
+                                  : section.color === 'cyan'
+                                    ? 'bg-cyan-400'
+                                    : section.color === 'rose'
+                                      ? 'bg-rose-400'
+                                      : 'bg-zinc-400'"
+                        ></span>
+                        <span class="text-xs font-mono text-zinc-500">#{{ idx + 1 }}</span>
+                      </div>
+                      @if (isArmed) {
+                        <span hlmBadge class="bg-amber-500 text-zinc-950 text-[10px]">ARMED</span>
+                      } @else if (isActive && snap().is_playing) {
+                        <span hlmBadge class="bg-emerald-500 text-zinc-950 text-[10px]">PLAYING</span>
+                      } @else if (isActive) {
+                        <span hlmBadge variant="secondary" class="text-[10px]">READY</span>
+                      }
+                    </div>
+
+                    <div class="text-lg font-semibold text-zinc-100">{{ section.name }}</div>
+                    <div class="text-xs text-zinc-400 mt-0.5 font-mono tabular-nums">
+                      @if (section.start_sec != null && section.end_sec != null) {
+                        {{ formatTimePrecise(section.start_sec) }}–{{ formatTimePrecise(section.end_sec) }}
+                      } @else {
+                        Bars {{ section.start_bar }}–{{ section.end_bar - 1 }}
+                      }
+                    </div>
+
+                    @if (stage.midiAssignMode()) {
+                      <div class="mt-2 pr-6 text-[10px] font-mono text-amber-300">
+                        {{ sectionBind ?? 'Click to map MIDI' }}
+                      </div>
+                    }
+                  </button>
+                  @if (sectionBind) {
+                    <button
+                      type="button"
+                      [attr.aria-label]="'Unassign MIDI from section ' + section.name"
+                      title="Unassign MIDI"
+                      class="absolute bottom-2.5 right-2.5 rounded border border-rose-500/40 bg-zinc-950/90 px-1.5 py-0.5 text-[10px] font-mono text-rose-300 hover:bg-rose-500/20 hover:text-rose-200"
+                      (click)="unassignMidi({ type: 'SectionByName', value: section.name }, $event)"
+                    >
+                      ×
+                    </button>
+                  }
+                </div>
+              }
+            </div>
+          }
         </div>
       </div>
 
@@ -976,6 +1275,15 @@
                 [ngModel]="activePercussionStyleSelectValue()"
                 (ngModelChange)="onPercussionStyleOrLoopSelect($event)"
               >
+                @if (stage.drumLoopSessions().length > 0) {
+                  <optgroup label="Saved Drum Loop Sessions">
+                    @for (sess of stage.drumLoopSessions(); track sess.id) {
+                      <option [value]="'session:' + sess.id">
+                        ★ {{ sess.name }} ({{ sess.sections.length }} sections)
+                      </option>
+                    }
+                  </optgroup>
+                }
                 @if (unsavedCustomLoopPattern(); as unsavedLoop) {
                   <optgroup label="Active Custom Loop">
                     <option [value]="'custom:' + unsavedLoop.id">
@@ -1290,14 +1598,24 @@
                 <div class="flex items-center gap-1">
                   <span class="text-zinc-500">Grid:</span>
                   <select
+                    aria-label="Loop Time Signature"
+                    class="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 font-mono text-[11px]"
+                    [ngModel]="loopDraftTimeSigKey()"
+                    (ngModelChange)="onLoopDraftTimeSigChange($event)"
+                  >
+                    @for (opt of loopTimeSignatureOptions; track opt.value) {
+                      <option [value]="opt.value">{{ opt.label }}</option>
+                    }
+                  </select>
+                  <select
                     aria-label="Step Grid Resolution"
                     class="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[11px]"
                     [ngModel]="loopDraft().steps_per_bar"
                     (ngModelChange)="onLoopDraftGridChange(+$event)"
                   >
-                    <option [value]="16">4/4 (16th)</option>
-                    <option [value]="12">6/8 (12th)</option>
-                    <option [value]="24">12/8 (24th)</option>
+                    @for (opt of loopDraftGridOptions(); track opt.stepsPerBar) {
+                      <option [ngValue]="opt.stepsPerBar">{{ opt.shortLabel }}</option>
+                    }
                   </select>
                   <select
                     aria-label="Bars in Cycle"
@@ -1495,13 +1813,24 @@
           @if (percussionMixerExpanded()) {
             <div data-testid="percussion-instrument-mixer" class="pt-2 border-t border-zinc-800 space-y-2">
               <div class="flex items-center justify-between text-[11px] text-zinc-400">
-                <span>Per-Instrument Groove Mix</span>
-                <button hlmBtn variant="ghost" size="xs" type="button" (click)="onResetPercussionMix()">
-                  Reset Mix
-                </button>
+                <span>Per-Instrument Groove Mix ({{ visibleStagePercussionChannels().length }}/{{ snap().percussion_channels.length }})</span>
+                <div class="flex items-center gap-1.5">
+                  <button
+                    hlmBtn
+                    variant="ghost"
+                    size="xs"
+                    type="button"
+                    (click)="percussionMixerShowAll.set(!percussionMixerShowAll())"
+                  >
+                    {{ percussionMixerShowAll() ? 'Active Only' : 'Show All (' + snap().percussion_channels.length + ')' }}
+                  </button>
+                  <button hlmBtn variant="ghost" size="xs" type="button" (click)="onResetPercussionMix()">
+                    Reset Mix
+                  </button>
+                </div>
               </div>
               <div class="grid grid-cols-3 gap-1.5">
-                @for (ch of snap().percussion_channels; track ch.instrument) {
+                @for (ch of visibleStagePercussionChannels(); track ch.instrument) {
                   <div
                     class="rounded border p-1.5 space-y-1"
                     [class]="ch.enabled ? 'border-zinc-700 bg-zinc-950/90' : 'border-zinc-800/60 bg-zinc-950/40 opacity-55'"
@@ -1985,40 +2314,78 @@
                 </button>
               </div>
 
-              <div class="flex flex-wrap items-center gap-2">
-                <input
-                  type="text"
-                  data-testid="live-new-setlist-name"
-                  placeholder="New setlist name (default: New Sunday Set)..."
-                  class="flex-1 min-w-[200px] rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:ring-1 focus:ring-emerald-500/60"
-                  [ngModel]="newSetlistName()"
-                  (ngModelChange)="newSetlistName.set($event)"
-                  (keydown.enter)="onCreateNewSetlist(false)"
-                />
-                <button
-                  hlmBtn
-                  size="xs"
-                  type="button"
-                  data-testid="live-new-setlist-confirm-btn"
-                  class="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
-                  [disabled]="newSetlistBusy()"
-                  (click)="onCreateNewSetlist(false)"
-                >
-                  {{ newSetlistSaveCurrent() && hasCurrentSetlistContent() ? 'Save & Start Fresh' : 'Start Fresh' }}
-                </button>
-                @if (newSetlistSaveCurrent() && hasCurrentSetlistContent()) {
-                  <button
-                    hlmBtn
-                    variant="outline"
-                    size="xs"
-                    type="button"
-                    data-testid="live-new-setlist-save-as-btn"
-                    [disabled]="newSetlistBusy()"
-                    (click)="onCreateNewSetlist(true)"
-                  >
-                    Save As...
-                  </button>
-                }
+              <div class="space-y-2">
+                <div>
+                  <label for="live-new-setlist-name-input" class="block text-[11px] font-medium text-zinc-300 mb-1">
+                    Setlist Name
+                  </label>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <input
+                      id="live-new-setlist-name-input"
+                      type="text"
+                      data-testid="live-new-setlist-name"
+                      placeholder="New setlist name (default: New Sunday Set)..."
+                      class="flex-1 min-w-[200px] rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:ring-1 focus:ring-emerald-500/60"
+                      [ngModel]="newSetlistName()"
+                      (ngModelChange)="newSetlistName.set($event)"
+                      (keydown.enter)="onCreateNewSetlist(false)"
+                    />
+                    <button
+                      hlmBtn
+                      size="xs"
+                      type="button"
+                      data-testid="live-new-setlist-confirm-btn"
+                      class="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                      [disabled]="newSetlistBusy()"
+                      (click)="onCreateNewSetlist(false)"
+                    >
+                      {{ newSetlistSaveCurrent() && hasCurrentSetlistContent() ? 'Save & Start Fresh' : 'Start Fresh' }}
+                    </button>
+                    @if (newSetlistSaveCurrent() && hasCurrentSetlistContent()) {
+                      <button
+                        hlmBtn
+                        variant="outline"
+                        size="xs"
+                        type="button"
+                        data-testid="live-new-setlist-save-as-btn"
+                        [disabled]="newSetlistBusy()"
+                        (click)="onCreateNewSetlist(true)"
+                      >
+                        Save As...
+                      </button>
+                    }
+                  </div>
+                </div>
+
+                <fieldset class="flex flex-wrap items-center gap-4">
+                  <legend class="text-[11px] font-medium text-zinc-300 mb-1">Starter Template</legend>
+                  <label for="live-starter-sunday" class="inline-flex items-center gap-1.5 text-[11px] text-zinc-200 cursor-pointer">
+                    <input
+                      id="live-starter-sunday"
+                      type="radio"
+                      name="liveNewSetlistStarter"
+                      value="sunday-service"
+                      data-testid="live-starter-sunday-radio"
+                      class="accent-emerald-500"
+                      [checked]="newSetlistStarter() === 'sunday-service'"
+                      (change)="newSetlistStarter.set('sunday-service')"
+                    />
+                    <span>Sunday Service (Praise, Worship, Sermonic, Sermon, Ministry, Offering)</span>
+                  </label>
+                  <label for="live-starter-blank" class="inline-flex items-center gap-1.5 text-[11px] text-zinc-300 cursor-pointer">
+                    <input
+                      id="live-starter-blank"
+                      type="radio"
+                      name="liveNewSetlistStarter"
+                      value="blank"
+                      data-testid="live-starter-blank-radio"
+                      class="accent-emerald-500"
+                      [checked]="newSetlistStarter() === 'blank'"
+                      (change)="newSetlistStarter.set('blank')"
+                    />
+                    <span>Blank (No sections)</span>
+                  </label>
+                </fieldset>
               </div>
 
               @if (hasCurrentSetlistContent()) {
@@ -2075,6 +2442,19 @@
                 >
                   + Add Section
                 </button>
+                @if (hasMissingSundaySections()) {
+                  <button
+                    hlmBtn
+                    variant="outline"
+                    size="xs"
+                    type="button"
+                    data-testid="live-add-sunday-sections-btn"
+                    class="border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/15"
+                    (click)="onAddSundayServiceSections()"
+                  >
+                    + Sunday Sections
+                  </button>
+                }
               </div>
 
               @if (snap().setlist_items.length > 0) {
@@ -2115,14 +2495,44 @@
               <div>
                 <div class="text-[10px] text-zinc-400 mb-0.5">Type</div>
                 <select
+                  data-testid="live-standalone-kind-select"
                   class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-100"
                   [ngModel]="newStandaloneKind()"
-                  (ngModelChange)="newStandaloneKind.set($event)"
+                  (ngModelChange)="onNewStandaloneKindChange($event)"
                 >
                   <option value="PadOnly">Pad Only (Sermon / Prayer)</option>
-                  <option value="PercussionGroove">Percussion Groove Only</option>
+                  <option value="PercussionGroove">Drum Loop Session</option>
                 </select>
               </div>
+              @if (newStandaloneKind() === 'PercussionGroove') {
+                <div>
+                  <div class="text-[10px] text-zinc-400 mb-0.5">Loop Style</div>
+                  <select
+                    data-testid="live-standalone-style-select"
+                    class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-100"
+                    [ngModel]="newStandaloneStyle()"
+                    (ngModelChange)="onNewStandaloneStyleChange($event)"
+                  >
+                    @for (opt of percussionStyleOptions; track opt.value) {
+                      <option [value]="opt.value">[{{ opt.group }}] {{ opt.label }}</option>
+                    }
+                  </select>
+                </div>
+                <div>
+                  <div class="text-[10px] text-zinc-400 mb-0.5">Start Section</div>
+                  <select
+                    data-testid="live-standalone-start-section-select"
+                    class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-100"
+                    [ngModel]="newStandaloneStartSection()"
+                    (ngModelChange)="newStandaloneStartSection.set($event)"
+                  >
+                    <option value="quiet">Quiet</option>
+                    <option value="groove">Groove</option>
+                    <option value="build">Build</option>
+                    <option value="full">Full</option>
+                  </select>
+                </div>
+              }
               <div class="flex-1 min-w-[140px]">
                 <div class="text-[10px] text-zinc-400 mb-0.5">Slot Title</div>
                 <input

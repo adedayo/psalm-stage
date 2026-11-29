@@ -22,24 +22,42 @@ The **Tonic Pad Player** provides continuous ambient stage pads across all 12 ch
 
 ---
 
+## Drum Loop Sessions (Seamless Live Loop Sections)
+
+![Psalm Stage Drum Loop Session showing Quiet, Groove, Build, and Full stage pads](../../../assets/screenshots/drum-loop-session.png)
+
+For praise medleys or worship sets backed purely by a live drum/percussion groove (plus optional Tonic Pad and IEM Click), add a **Drum Loop Session** slot in Live Stage or Setlist Studio:
+
+- **Zero-Clutter Stage Deck**: When a Drum Loop Session is active, the top-left **Dynamic Song Sections** card automatically morphs into **Drum Loop Sections** with four ready-to-play default sections: **Quiet**, **Groove**, **Build**, and **Full** (customizable up to 9 sections with per-section level trims and instrument mutes).
+- **Zero-Break Seamless Switching**:
+  - **Instant (Default)**: Switches immediately at the exact current bar/beat phase with zero break in the metronome count, zero voice cuts, and a smooth ~25 ms gain ramp.
+  - **Next Bar**: Arms the target pad (`ARMED`) and commits cleanly on Beat 1 of the next bar.
+- **Beat-1 Transition Accent**: Toggle **Accent: ON / OFF** to fire a subtle stereo cymbal swell on Beat 1 whenever lifting to a higher-energy section (`Quiet` → `Full`), while stepping down stays clean and unobtrusive.
+- **Loops Until Stopped**: Praise and Worship loop sessions repeat indefinitely across multi-song medleys until you press Stop or advance to another slot.
+- **Portable MIDI Mapping**: Click any loop section pad in **MIDI Assign** mode to map it to a footswitch or drum pad (`LoopSectionBySlot`). Existing `1–9` keys and `SectionBySlot` / `NextSection` / `PrevSection` MIDI bindings also drive loop sections automatically.
+
+---
+
 ## Dynamic Percussion Engine & Loop Studio
 
-![Psalm Stage Loop Studio step sequencer and 9-instrument mixer](../../../assets/screenshots/loop-studio.png)
+![Psalm Stage Loop Studio multi-section sequencer and extensible 20-instrument palette](../../../assets/screenshots/loop-studio.png)
 
-Need live rhythmic energy without full backing tracks? The built-in percussion engine stays sample-locked to the metronome and any active tempo/key shifts.
+Need live rhythmic energy without full backing tracks? The built-in percussion engine stays sample-locked to the metronome and any active tempo/key shifts—with **20 acoustic, African, ensemble, and melodic building-block instruments** plus multi-sample round-robin WAV support.
 
-### Built-In Groove Styles
+### 15 Built-In Groove Styles
 Switch styles live or per setlist slot:
-- **Worship 4/4** & foundational praise grooves
-- **Afrobeat**, **Makossa**, and **Woro**
-- **Funk** and **Low / Medium / High** groove intensity levels
+- **Worship**: `Worship 4/4`, `Worship 6/8`, and **`Worship Build Ballad`** (Quiet rimshot → Floor tom build → Open ride/crash + sub boom)
+- **African & Diaspora**: **`Alujo Praise`** (Gangan + Sekere + Djembe + Omele + Bata + Agogo + Rich Claps), `Afrobeat`, `Highlife Praise`, `Woro` (`6/8` & `12/8`), `Makossa`, and `Amapiano`
+- **Funk, Gospel & Island**: `Funk Pocket`, `Gospel Praise`, `Acoustic Cajon`, `Latin / Caribbean`, **`Island Calypso`** (key-synced Steel Drums + Timbales + Maracas), and `Reggae / Soca`
 
-### 9-Instrument Percussion Mixer
-Adjust levels, mute, or solo individual kit voices independently—including kick, snare, hats, shaker, congas, talking drum/toms, cowbell/agogo, and room ambience.
+### Extensible 20-Instrument Palette, Per-Channel WAVs & Key-Synced Steel Drums
+- **Inline Active Rack Customization & 20-Instrument Palette**: Add any of Psalm Stage's 20 instruments directly from the **Add to Active Rack** dropdown (or click **`+ Add Instrument`** / **`Browse All 20 Instruments`**), or swap any existing Active Rack row in place while preserving its painted pattern: **Acoustic Drum Kit** (`Kick`, `Snare`, `HiHat`, `Toms`, `Cymbals`, `SubBoom`), **African & Traditional** (`Gangan` Talking Drum, `Djembe`, `Sekere`, `Bata`, `Omele`, `HandDrums`, `Bell`), **Groove & Ensemble** (10-layer **Rich Ensemble Claps**, `Tambourine`, `Shaker`, `Clave`), and **Melodic & World** (key-synced **Steel Drum**, `Timbales`, `Maracas`).
+- **Per-Instrument WAV Dropper & Tuning (`±12` st)**: Click **`WAV`** on any channel to load a real recorded one-shot (`WAV`/`FLAC`/`MP3`) or click **`+ Import Pack`** to auto-map an entire folder of round-robin recordings into `~/Music/PsalmStage/PercussionKits/`. Tune drums (`±12` st) or let **Steel Drum** auto-follow the active song key (Major/Minor).
 
-### Authoring Custom Loops in Loop Studio
+### Authoring Multi-Section Drum Loop Sessions in Loop Studio
 1. Switch to the **Loop Studio** tab in the top navigation bar.
-2. Audition patterns live and sync directly to your setlist BPM.
-3. Program **1-bar to 4-bar variations** with turnaround fills across grid meters (switching meters rescales step hits proportionally onto beat columns).
-4. Save custom patterns so they immediately appear in **Live Stage** and **Setlist Studio** batch style pickers.
-5. **Export 9-Stem Bundles**: Export any custom groove as a standard multi-stem song bundle (`WAV` + `manifest.json`, with stems marked `"pitched": false`) or generate studio percussion kits for sharing with your team.
+2. Click **`+ New Loop`** to start a named blank loop from scratch (choosing your **Loop Name**, **Time Sig**, **BPM**, and **Cycle Length**), or select a starter style to customize.
+3. Adjust the **Time Signature** (`2/4`, `3/4`, `4/4`, `5/4`, `6/4`, `6/8`, `7/8`, `9/8`, or `12/8`) and meter-aware **Grid** subdivision (`8th Notes`, `16th Notes`, or `Triplets`). Changing meters automatically updates the sequencer grid columns, beat headers, audition clock, and every section in the session while keeping beat positions intact.
+4. Customize your instruments directly in the **Active Rack** (swap any row's instrument or add any of the 20 instruments inline) and paint hits across the **`Quiet`**, **`Groove`**, **`Build`**, and **`Full`** section tabs (or **`+ Section`**), even while **`▶ PLAY LOOP`** is running.
+5. Click **`Save Loop`** or **`Save Session`** to store your loop under its name, or click **`+ Add Session to Setlist`** to send it directly to Live Stage. Saved sessions and custom loops appear immediately in **Setlist Studio's Loop Library** tab with their time signature badge so you can attach them to any song at any time.
+6. **Export Multi-Stem Bundles**: Export any custom groove as a standard multi-stem song bundle (`WAV` + `manifest.json`, with stems marked `"pitched": false`) ready for Setlist Studio or any DAW.

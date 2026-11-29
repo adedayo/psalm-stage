@@ -210,128 +210,344 @@
 
   <!-- Two-Pane Rapid Studio Workspace -->
   <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-    <!-- Left Pane: Searchable Song Library -->
+    <!-- Left Pane: Searchable Song Library & Loop Library -->
     <section class="xl:col-span-5 rounded-xl border border-zinc-800 bg-zinc-900 flex flex-col overflow-hidden">
-      <div class="p-3.5 border-b border-zinc-800 space-y-2.5 bg-zinc-900/95">
-        <div class="flex items-center justify-between gap-2">
-          <h3 class="text-sm font-semibold text-zinc-100">Song Library</h3>
-          <button hlmBtn variant="ghost" size="xs" type="button" [attr.aria-busy]="stage.libraryScanning()"
-            (click)="stage.refreshLibrary()">
-            @if (stage.libraryScanning()) {
-            <progress aria-label="Scanning library" class="psalm-btn-spinner"></progress>
-            <span>Scanning…</span>
-            } @else {
-            <span>Rescan</span>
-            }
-          </button>
-        </div>
-
-        <input type="text"
-          class="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-amber-500/60"
-          placeholder="Search songs, artists, keys, or stems…" [ngModel]="searchQuery()"
-          (ngModelChange)="searchQuery.set($event)" />
-
-        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <div class="inline-flex rounded-md border border-zinc-800 bg-zinc-950 p-0.5">
-            @for (st of ['All', 'Ready', 'NeedsSetup']; track st) {
-            <button type="button" class="px-2 py-1 rounded transition-colors cursor-pointer"
-              [class]="statusFilter() === st ? 'bg-zinc-800 text-amber-300 font-semibold' : 'text-zinc-400 hover:text-zinc-200'"
-              (click)="statusFilter.set($any(st))">
-              {{ st === 'NeedsSetup' ? 'Needs Setup' : st }}
-            </button>
-            }
-          </div>
-
-          <div class="flex items-center gap-1.5">
-            <select class="rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-zinc-200" [ngModel]="keyFilter()"
-              (ngModelChange)="keyFilter.set($event)">
-              <option value="All">All Keys</option>
-              @for (k of songKeyOptions; track k) {
-              <option [value]="k">Key {{ k }}</option>
-              }
-            </select>
-            <select class="rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-zinc-200" [ngModel]="sortBy()"
-              (ngModelChange)="sortBy.set($event)">
-              <option value="title">Sort: Title</option>
-              <option value="bpm">Sort: BPM</option>
-              <option value="key">Sort: Key</option>
-            </select>
-          </div>
-        </div>
+      <div role="tablist" aria-label="Library Browser" (keydown)="onLibraryTabKeydown($event)"
+        class="grid grid-cols-2 border-b border-zinc-800 bg-zinc-950/70">
+        <button #songsTabBtn type="button" role="tab" id="studio-tab-songs-btn" data-testid="studio-tab-songs"
+          [attr.aria-selected]="leftPaneTab() === 'songs'"
+          [attr.tabindex]="leftPaneTab() === 'songs' ? 0 : -1"
+          (click)="selectLeftPaneTab('songs')"
+          class="px-3 py-2.5 text-xs border-b-2 transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+          [class]="leftPaneTab() === 'songs'
+            ? 'border-amber-400 text-amber-200 font-semibold bg-zinc-900/90'
+            : 'border-transparent text-zinc-400 hover:text-zinc-200'">
+          <span>Song Library</span>
+          <span class="font-mono text-[10px] text-zinc-400">({{ stage.libraryEntries().length }})</span>
+        </button>
+        <button #loopsTabBtn type="button" role="tab" id="studio-tab-loops-btn" data-testid="studio-tab-loops"
+          [attr.aria-selected]="leftPaneTab() === 'loops'"
+          [attr.tabindex]="leftPaneTab() === 'loops' ? 0 : -1"
+          (click)="selectLeftPaneTab('loops')"
+          class="px-3 py-2.5 text-xs border-b-2 transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+          [class]="leftPaneTab() === 'loops'
+            ? 'border-violet-400 text-violet-200 font-semibold bg-zinc-900/90'
+            : 'border-transparent text-zinc-400 hover:text-zinc-200'">
+          <span>Loop Library</span>
+          <span class="font-mono text-[10px] text-zinc-400">({{ totalLoopLibraryCount() }})</span>
+        </button>
       </div>
 
-      <div cdkDropList id="studio-library-list" [cdkDropListConnectedTo]="['studio-setlist-drop']"
-        [cdkDropListSortingDisabled]="true" class="p-3 space-y-2 max-h-[640px] overflow-y-auto">
-        @if (filteredLibrary().length === 0) {
-        <div class="rounded-lg border border-dashed border-zinc-800 bg-zinc-950/60 p-6 text-center space-y-2">
-          <p class="text-xs text-zinc-400">No matching songs found in your Library.</p>
-          <button hlmBtn variant="outline" size="xs" type="button" (click)="newInWorkbench.emit()">
-            Import Audio or YouTube Track
-          </button>
-        </div>
-        } @else {
-        @for (entry of filteredLibrary(); track entry.dir) {
-        <div cdkDrag [cdkDragData]="entry"
-          class="group rounded-lg border border-zinc-800 bg-zinc-950/90 hover:border-amber-500/50 p-3 transition-all space-y-2">
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2">
-                <span class="h-2 w-2 rounded-full shrink-0" [class]="entry.status === 'Ready'
-                        ? 'bg-emerald-400'
-                        : entry.status === 'NeedsSetup'
-                          ? 'bg-amber-400'
-                          : 'bg-red-500'"></span>
-                <h4 class="text-sm font-semibold text-zinc-100 truncate">{{ entry.title }}</h4>
-                @if (entry.provenance?.needs_review) {
-                <span hlmBadge variant="outline" data-testid="library-review-badge"
-                  [title]="(entry.provenance?.review_notes ?? []).join(' ') || 'Verify Bar 1 downbeat and sections in Workbench'"
-                  class="border-cyan-500/40 bg-cyan-500/10 text-cyan-300 text-[10px] shrink-0">
-                  Review Needed
-                </span>
-                }
-              </div>
-              <p class="text-[11px] text-zinc-400 truncate mt-0.5">
-                {{ entry.artist || 'Local Multitrack Bundle' }}
-                • {{ formatDuration(entry.estimated_duration_sec) }}
-              </p>
-            </div>
-
-            <div class="flex items-center gap-1 shrink-0">
-              <span
-                class="rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[11px] font-mono font-semibold text-amber-300">
-                {{ entry.original_key }}
-              </span>
-              <span class="rounded bg-zinc-800 px-1.5 py-0.5 text-[11px] font-mono text-zinc-300">
-                {{ entry.bpm | number: '1.0-0' }} BPM
-              </span>
-            </div>
+      <!-- Song Library Tab Panel -->
+      <div role="tabpanel" aria-labelledby="studio-tab-songs-btn" [hidden]="leftPaneTab() !== 'songs'">
+        <div class="p-3.5 border-b border-zinc-800 space-y-2.5 bg-zinc-900/95">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="text-sm font-semibold text-zinc-100">Song Library</h3>
+            <button hlmBtn variant="ghost" size="xs" type="button" [attr.aria-busy]="stage.libraryScanning()"
+              (click)="stage.refreshLibrary()">
+              @if (stage.libraryScanning()) {
+              <progress aria-label="Scanning library" class="psalm-btn-spinner"></progress>
+              <span>Scanning…</span>
+              } @else {
+              <span>Rescan</span>
+              }
+            </button>
           </div>
 
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-1">
-              @for (stem of entry.stem_names.slice(0, 5); track stem) {
-              <span class="rounded bg-zinc-900 border border-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
-                {{ stem }}
-              </span>
-              }
-              @if (entry.stem_names.length > 5) {
-              <span class="text-[10px] text-zinc-500">+{{ entry.stem_names.length - 5 }}</span>
+          <search class="block">
+            <label for="studio-song-search" class="sr-only">Search Song Library</label>
+            <input id="studio-song-search" type="search"
+              class="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-amber-500/60"
+              placeholder="Search songs, artists, keys, or stems…" [ngModel]="searchQuery()"
+              (ngModelChange)="searchQuery.set($event)" />
+          </search>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div class="inline-flex rounded-md border border-zinc-800 bg-zinc-950 p-0.5">
+              @for (st of ['All', 'Ready', 'NeedsSetup']; track st) {
+              <button type="button" class="px-2 py-1 rounded transition-colors cursor-pointer"
+                [class]="statusFilter() === st ? 'bg-zinc-800 text-amber-300 font-semibold' : 'text-zinc-400 hover:text-zinc-200'"
+                (click)="statusFilter.set($any(st))">
+                {{ st === 'NeedsSetup' ? 'Needs Setup' : st }}
+              </button>
               }
             </div>
 
             <div class="flex items-center gap-1.5">
-              <button hlmBtn variant="ghost" size="xs" type="button" (click)="openInWorkbench.emit(entry.dir)">
-                {{ entry.status === 'NeedsSetup' ? 'Setup in Workbench' : 'Edit' }}
-              </button>
-              <button hlmBtn size="xs" type="button" [disabled]="entry.status === 'MissingStems'"
-                class="bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold" (click)="addSongToSetlist(entry)">
-                + Add to Set
-              </button>
+              <select aria-label="Filter library by key" class="rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-zinc-200" [ngModel]="keyFilter()"
+                (ngModelChange)="keyFilter.set($event)">
+                <option value="All">All Keys</option>
+                @for (k of songKeyOptions; track k) {
+                <option [value]="k">Key {{ k }}</option>
+                }
+              </select>
+              <select aria-label="Sort library songs" class="rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-zinc-200" [ngModel]="sortBy()"
+                (ngModelChange)="sortBy.set($event)">
+                <option value="title">Sort: Title</option>
+                <option value="bpm">Sort: BPM</option>
+                <option value="key">Sort: Key</option>
+              </select>
             </div>
           </div>
         </div>
-        }
-        }
+
+        <div cdkDropList id="studio-library-list" [cdkDropListConnectedTo]="studioDropListIds()"
+          [cdkDropListSortingDisabled]="true" class="p-3 space-y-2 max-h-[640px] overflow-y-auto">
+          @if (filteredLibrary().length === 0) {
+          <div class="rounded-lg border border-dashed border-zinc-800 bg-zinc-950/60 p-6 text-center space-y-2">
+            <p class="text-xs text-zinc-400">No matching songs found in your Library.</p>
+            <div class="flex flex-wrap items-center justify-center gap-2">
+              <button hlmBtn variant="outline" size="xs" type="button" (click)="newInWorkbench.emit()">
+                Import Audio or YouTube Track
+              </button>
+              <button hlmBtn size="xs" type="button" class="bg-cyan-500 text-zinc-950 hover:bg-cyan-400 font-semibold"
+                (click)="openAddLoopSongDrawer()">
+                + Add Loop Song (No Track)
+              </button>
+            </div>
+          </div>
+          } @else {
+          @for (entry of filteredLibrary(); track entry.dir) {
+          <div cdkDrag [cdkDragData]="entry"
+            class="group rounded-lg border border-zinc-800 bg-zinc-950/90 hover:border-amber-500/50 p-3 transition-all space-y-2">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2">
+                  <span class="h-2 w-2 rounded-full shrink-0" [class]="entry.status === 'Ready'
+                          ? 'bg-emerald-400'
+                          : entry.status === 'NeedsSetup'
+                            ? 'bg-amber-400'
+                            : 'bg-red-500'"></span>
+                  <h4 class="text-sm font-semibold text-zinc-100 truncate">{{ entry.title }}</h4>
+                  @if (entry.provenance?.needs_review) {
+                  <span hlmBadge variant="outline" data-testid="library-review-badge"
+                    [title]="(entry.provenance?.review_notes ?? []).join(' ') || 'Verify Bar 1 downbeat and sections in Workbench'"
+                    class="border-cyan-500/40 bg-cyan-500/10 text-cyan-300 text-[10px] shrink-0">
+                    Review Needed
+                  </span>
+                  }
+                </div>
+                <p class="text-[11px] text-zinc-400 truncate mt-0.5">
+                  {{ entry.artist || 'Local Multitrack Bundle' }}
+                  • {{ formatDuration(entry.estimated_duration_sec) }}
+                </p>
+              </div>
+
+              <div class="flex items-center gap-1 shrink-0">
+                <span
+                  class="rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[11px] font-mono font-semibold text-amber-300">
+                  {{ entry.original_key }}
+                </span>
+                <span class="rounded bg-zinc-800 px-1.5 py-0.5 text-[11px] font-mono text-zinc-300">
+                  {{ entry.bpm | number: '1.0-0' }} BPM
+                </span>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1">
+                @for (stem of entry.stem_names.slice(0, 5); track stem) {
+                <span class="rounded bg-zinc-900 border border-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                  {{ stem }}
+                </span>
+                }
+                @if (entry.stem_names.length > 5) {
+                <span class="text-[10px] text-zinc-500">+{{ entry.stem_names.length - 5 }}</span>
+                }
+              </div>
+
+              <div class="flex items-center gap-1.5">
+                <button hlmBtn variant="ghost" size="xs" type="button" (click)="openInWorkbench.emit(entry.dir)">
+                  {{ entry.status === 'NeedsSetup' ? 'Setup in Workbench' : 'Edit' }}
+                </button>
+                <button hlmBtn size="xs" type="button" [disabled]="entry.status === 'MissingStems'"
+                  class="bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold" (click)="addSongToSetlist(entry)">
+                  {{ activeTargetSection() ? '+ Add to ' + activeTargetSection()!.name : '+ Add to Set' }}
+                </button>
+              </div>
+            </div>
+          </div>
+          }
+          }
+        </div>
+      </div>
+
+      <!-- Loop Library Tab Panel -->
+      <div role="tabpanel" aria-labelledby="studio-tab-loops-btn" [hidden]="leftPaneTab() !== 'loops'"
+        data-testid="studio-loop-library-panel">
+        <div class="p-3.5 border-b border-zinc-800 space-y-2.5 bg-zinc-900/95">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="text-sm font-semibold text-zinc-100">Loop Library</h3>
+            <button hlmBtn variant="outline" size="xs" type="button" data-testid="studio-loop-lib-create-btn"
+              class="border-violet-500/50 text-violet-200 hover:bg-violet-500/15 font-semibold"
+              (click)="openInLoopStudio.emit(null)">
+              + Create New Loop
+            </button>
+          </div>
+
+          <search class="block">
+            <label for="studio-loop-search" class="sr-only">Search Loop Library</label>
+            <input id="studio-loop-search" type="search"
+              class="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-violet-500/60"
+              placeholder="Search drum sessions, custom loops, or styles…" [ngModel]="loopSearchQuery()"
+              (ngModelChange)="loopSearchQuery.set($event)" />
+          </search>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div class="inline-flex rounded-md border border-zinc-800 bg-zinc-950 p-0.5">
+              @for (flt of [
+                { id: 'all', label: 'All' },
+                { id: 'saved', label: 'My Loops' },
+                { id: 'builtin', label: 'Built-In' }
+              ]; track flt.id) {
+              <button type="button" class="px-2 py-1 rounded transition-colors cursor-pointer"
+                [class]="loopLibraryFilter() === flt.id ? 'bg-zinc-800 text-violet-300 font-semibold' : 'text-zinc-400 hover:text-zinc-200'"
+                (click)="loopLibraryFilter.set($any(flt.id))">
+                {{ flt.label }}
+              </button>
+              }
+            </div>
+            @if (selectedSlotDetail(); as targetSlot) {
+              <span class="text-[11px] text-zinc-400 truncate max-w-[180px]">
+                Target: <span class="text-amber-300 font-semibold">#{{ targetSlot.slot + 1 }} {{ targetSlot.title }}</span>
+              </span>
+            }
+          </div>
+        </div>
+
+        <div class="p-3 space-y-3 max-h-[640px] overflow-y-auto">
+          @if (filteredDrumSessions().length > 0) {
+          <div class="space-y-1.5">
+            <div class="text-[10px] uppercase tracking-wider font-semibold text-amber-300 px-0.5">
+              Saved Drum Loop Sessions ({{ filteredDrumSessions().length }})
+            </div>
+            @for (sess of filteredDrumSessions(); track sess.id) {
+            <div class="rounded-lg border border-zinc-800 bg-zinc-950/90 hover:border-violet-500/50 p-3 space-y-2">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="text-sm font-semibold text-zinc-100 truncate">★ {{ sess.name }}</div>
+                  <div class="text-[11px] text-zinc-400">
+                    {{ sess.sections.length }} sections • {{ sess.bpm | number: '1.0-0' }} BPM • {{ sess.time_signature[0] }}/{{ sess.time_signature[1] }}
+                  </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-1 shrink-0">
+                  @for (sec of sess.sections.slice(0, 4); track sec.id) {
+                  <span class="rounded bg-zinc-900 border border-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300">
+                    {{ sec.name }}
+                  </span>
+                  }
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center justify-end gap-1.5">
+                @if (selectedSlotDetail(); as targetSlot) {
+                <button hlmBtn variant="outline" size="xs" type="button"
+                  [attr.data-testid]="'loop-lib-attach-session-' + sess.id"
+                  (click)="attachLoopSourceToSlot(targetSlot, 'session:' + sess.id)">
+                  Attach to #{{ targetSlot.slot + 1 }}
+                </button>
+                }
+                <button hlmBtn size="xs" type="button"
+                  [attr.data-testid]="'loop-lib-add-session-' + sess.id"
+                  class="bg-cyan-500 hover:bg-cyan-400 text-zinc-950 font-semibold"
+                  (click)="openAddLoopSongDrawer({
+                    loopSource: 'session:' + sess.id,
+                    title: sess.name,
+                    bpm: sess.bpm,
+                    timeSig: sess.time_signature[0] + '/' + sess.time_signature[1]
+                  })">
+                  + Add as Song
+                </button>
+              </div>
+            </div>
+            }
+          </div>
+          }
+
+          @if (filteredCustomLoops().length > 0) {
+          <div class="space-y-1.5">
+            <div class="text-[10px] uppercase tracking-wider font-semibold text-emerald-300 px-0.5">
+              Saved Custom Loops ({{ filteredCustomLoops().length }})
+            </div>
+            @for (lp of filteredCustomLoops(); track lp.id) {
+            <div class="rounded-lg border border-zinc-800 bg-zinc-950/90 hover:border-emerald-500/50 p-3 space-y-2">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="text-sm font-semibold text-zinc-100 truncate">★ {{ lp.name }}</div>
+                  <div class="text-[11px] text-zinc-400">
+                    {{ lp.bars_in_cycle }} {{ lp.bars_in_cycle === 1 ? 'Bar' : 'Bars' }} • {{ lp.steps_per_bar }} steps • {{ lp.hits.length }} hits
+                  </div>
+                </div>
+                <span class="rounded bg-zinc-900 border border-zinc-800 px-1.5 py-0.5 text-[10px] font-mono text-zinc-300">
+                  {{ formatLoopTimeSig(lp) }}
+                </span>
+              </div>
+              <div class="flex flex-wrap items-center justify-end gap-1.5">
+                @if (selectedSlotDetail(); as targetSlot) {
+                <button hlmBtn variant="outline" size="xs" type="button"
+                  [attr.data-testid]="'loop-lib-attach-custom-' + lp.id"
+                  (click)="attachLoopSourceToSlot(targetSlot, 'custom:' + lp.id)">
+                  Attach to #{{ targetSlot.slot + 1 }}
+                </button>
+                }
+                <button hlmBtn size="xs" type="button"
+                  [attr.data-testid]="'loop-lib-add-custom-' + lp.id"
+                  class="bg-cyan-500 hover:bg-cyan-400 text-zinc-950 font-semibold"
+                  (click)="openAddLoopSongDrawer({
+                    loopSource: 'custom:' + lp.id,
+                    title: lp.name,
+                    timeSig: formatLoopTimeSig(lp)
+                  })">
+                  + Add as Song
+                </button>
+              </div>
+            </div>
+            }
+          </div>
+          }
+
+          @if (filteredBuiltInStyles().length > 0) {
+          <div class="space-y-1.5">
+            <div class="text-[10px] uppercase tracking-wider font-semibold text-zinc-400 px-0.5">
+              Built-In Groove Styles ({{ filteredBuiltInStyles().length }})
+            </div>
+            @for (opt of filteredBuiltInStyles(); track opt.value) {
+            <div class="rounded-lg border border-zinc-800 bg-zinc-950/90 hover:border-zinc-600 p-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="text-xs font-semibold text-zinc-100 truncate">{{ opt.label }}</div>
+                <div class="text-[10px] text-zinc-400">{{ opt.group }}</div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                @if (selectedSlotDetail(); as targetSlot) {
+                <button hlmBtn variant="outline" size="xs" type="button"
+                  [attr.data-testid]="'loop-lib-attach-style-' + opt.value"
+                  (click)="attachLoopSourceToSlot(targetSlot, 'style:' + opt.value)">
+                  Attach to #{{ targetSlot.slot + 1 }}
+                </button>
+                }
+                <button hlmBtn size="xs" type="button"
+                  [attr.data-testid]="'loop-lib-add-style-' + opt.value"
+                  class="bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold"
+                  (click)="openAddLoopSongDrawer({
+                    loopSource: 'style:' + opt.value,
+                    title: opt.label
+                  })">
+                  + Add as Song
+                </button>
+              </div>
+            </div>
+            }
+          </div>
+          }
+
+          @if (filteredDrumSessions().length === 0 && filteredCustomLoops().length === 0 && filteredBuiltInStyles().length === 0) {
+          <div class="rounded-lg border border-dashed border-zinc-800 bg-zinc-950/60 p-6 text-center space-y-2">
+            <p class="text-xs text-zinc-400">No matching loops found in your Loop Library.</p>
+            <button hlmBtn variant="outline" size="xs" type="button" (click)="openInLoopStudio.emit(null)">
+              Create Custom Loop in Loop Studio
+            </button>
+          </div>
+          }
+        </div>
       </div>
     </section>
 
@@ -357,17 +573,20 @@
             (click)="toggleNewSetlist()">
             + New Setlist
           </button>
-          <button hlmBtn variant="outline" size="xs" type="button" (click)="addStandaloneOpen.set(!addStandaloneOpen())">
-            + Pad / Groove Slot
+          <button hlmBtn variant="outline" size="xs" type="button" data-testid="studio-add-loop-song-btn"
+            [attr.aria-expanded]="addStandaloneOpen()" aria-controls="studio-add-standalone-panel"
+            class="border-cyan-500/50 text-cyan-200 hover:bg-cyan-500/15 font-semibold"
+            (click)="addStandaloneOpen() ? addStandaloneOpen.set(false) : openAddLoopSongDrawer()">
+            + Add Loop Song
           </button>
           <button hlmBtn variant="outline" size="xs" type="button" (click)="openSetlistFile()">
             Open .json
           </button>
-          <button hlmBtn variant="outline" size="xs" type="button" [disabled]="snap().setlist_items.length === 0"
+          <button hlmBtn variant="outline" size="xs" type="button" [disabled]="!hasCurrentSetlistContent()"
             (click)="saveSetlistFile()">
             Save .json
           </button>
-          <button hlmBtn variant="ghost" size="xs" type="button" [disabled]="snap().setlist_items.length === 0"
+          <button hlmBtn variant="ghost" size="xs" type="button" [disabled]="!hasCurrentSetlistContent()"
             (click)="clearSetlist()">
             Clear
           </button>
@@ -376,7 +595,7 @@
 
       @if (newSetlistOpen()) {
       <div data-testid="studio-new-setlist-drawer"
-        class="px-3.5 py-2.5 border-b border-emerald-500/40 bg-emerald-950/20 space-y-2 text-xs">
+        class="px-3.5 py-2.5 border-b border-emerald-500/40 bg-emerald-950/20 space-y-2.5 text-xs">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <span class="font-semibold text-emerald-200">
             Create New Setlist
@@ -385,23 +604,48 @@
             Cancel
           </button>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <input type="text" data-testid="studio-new-setlist-name"
-            placeholder="New setlist name (default: New Sunday Set)..."
-            class="flex-1 min-w-[180px] rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-zinc-100 focus:outline-none focus:ring-1 focus:ring-emerald-500/60"
-            [ngModel]="newSetlistName()" (ngModelChange)="newSetlistName.set($event)"
-            (keydown.enter)="createNewSetlist(false)" />
-          <button hlmBtn size="xs" type="button" data-testid="studio-new-setlist-confirm-btn"
-            class="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
-            [disabled]="newSetlistBusy()" (click)="createNewSetlist(false)">
-            {{ newSetlistSaveCurrent() && hasCurrentSetlistContent() ? 'Save & Start Fresh' : 'Start Fresh' }}
-          </button>
-          @if (newSetlistSaveCurrent() && hasCurrentSetlistContent()) {
-          <button hlmBtn variant="outline" size="xs" type="button" [disabled]="newSetlistBusy()"
-            (click)="createNewSetlist(true)">
-            Save As...
-          </button>
-          }
+        <div class="space-y-2">
+          <div>
+            <label for="studio-new-setlist-name-input" class="block text-[11px] font-medium text-zinc-300 mb-1">
+              Setlist Name
+            </label>
+            <div class="flex flex-wrap items-center gap-2">
+              <input id="studio-new-setlist-name-input" type="text" data-testid="studio-new-setlist-name"
+                placeholder="New setlist name (default: New Sunday Set)..."
+                class="flex-1 min-w-[180px] rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-zinc-100 focus:outline-none focus:ring-1 focus:ring-emerald-500/60"
+                [ngModel]="newSetlistName()" (ngModelChange)="newSetlistName.set($event)"
+                (keydown.enter)="createNewSetlist(false)" />
+              <button hlmBtn size="xs" type="button" data-testid="studio-new-setlist-confirm-btn"
+                class="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                [disabled]="newSetlistBusy()" (click)="createNewSetlist(false)">
+                {{ newSetlistSaveCurrent() && hasCurrentSetlistContent() ? 'Save & Start Fresh' : 'Start Fresh' }}
+              </button>
+              @if (newSetlistSaveCurrent() && hasCurrentSetlistContent()) {
+              <button hlmBtn variant="outline" size="xs" type="button" [disabled]="newSetlistBusy()"
+                (click)="createNewSetlist(true)">
+                Save As...
+              </button>
+              }
+            </div>
+          </div>
+
+          <fieldset class="flex flex-wrap items-center gap-4">
+            <legend class="text-[11px] font-medium text-zinc-300 mb-1">Starter Template</legend>
+            <label for="studio-starter-sunday" class="inline-flex items-center gap-1.5 text-[11px] text-zinc-200 cursor-pointer">
+              <input id="studio-starter-sunday" type="radio" name="studioStarterTemplate" value="sunday-service"
+                data-testid="studio-starter-sunday-radio" class="accent-emerald-500"
+                [checked]="newSetlistStarter() === 'sunday-service'"
+                (change)="newSetlistStarter.set('sunday-service')" />
+              <span>Sunday Service (Praise, Worship, Sermonic, Sermon, Ministry, Offering)</span>
+            </label>
+            <label for="studio-starter-blank" class="inline-flex items-center gap-1.5 text-[11px] text-zinc-300 cursor-pointer">
+              <input id="studio-starter-blank" type="radio" name="studioStarterTemplate" value="blank"
+                data-testid="studio-starter-blank-radio" class="accent-emerald-500"
+                [checked]="newSetlistStarter() === 'blank'"
+                (change)="newSetlistStarter.set('blank')" />
+              <span>Blank (No sections)</span>
+            </label>
+          </fieldset>
         </div>
         @if (hasCurrentSetlistContent()) {
         <label class="inline-flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer select-none">
@@ -422,7 +666,7 @@
       <!-- Service Section Manager & Multi-Select Bar -->
       <div class="px-3.5 py-2 border-b border-zinc-800/80 bg-zinc-950/60 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div class="flex flex-wrap items-center gap-1.5">
-          <select class="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-1 text-zinc-200"
+          <select aria-label="Service Section Kind" class="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-1 text-zinc-200"
             [ngModel]="newSectionKind()" (ngModelChange)="newSectionKind.set($event)">
             @for (preset of sectionPresetOptions; track preset.kind) {
             <option [value]="preset.kind">{{ preset.label }}</option>
@@ -434,11 +678,23 @@
           <button hlmBtn variant="outline" size="xs" type="button" (click)="addServiceSection()">
             + Section
           </button>
+          @if (hasMissingSundaySections()) {
+          <button hlmBtn variant="outline" size="xs" type="button" data-testid="studio-add-sunday-sections-btn"
+            class="border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/15"
+            (click)="addSundayServiceSections()">
+            + Sunday Sections
+          </button>
+          }
           @for (sec of snap().setlist_sections; track sec.id) {
-          <span class="inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px]"
-            [style.borderColor]="sec.color || '#f59e0b'">
-            <span>{{ sec.name }}</span>
-            <button type="button" class="text-zinc-400 hover:text-red-400 cursor-pointer" (click)="removeServiceSection(sec.id)">×</button>
+          <span class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-colors"
+            [class]="activeTargetSectionId() === sec.id ? 'bg-amber-500/15 text-amber-200' : 'bg-zinc-900 text-zinc-200'"
+            [style.borderColor]="activeTargetSectionId() === sec.id ? '#f59e0b' : (sec.color || '#52525b')">
+            <button type="button" [attr.aria-pressed]="activeTargetSectionId() === sec.id"
+              class="cursor-pointer hover:text-amber-300" (click)="toggleTargetSection(sec.id)">
+              {{ sec.name }}
+            </button>
+            <button type="button" [attr.aria-label]="'Remove section ' + sec.name"
+              class="text-zinc-400 hover:text-red-400 cursor-pointer" (click)="removeServiceSection(sec.id)">×</button>
           </span>
           }
         </div>
@@ -457,44 +713,207 @@
       </div>
 
       @if (addStandaloneOpen()) {
-      <div class="px-3.5 py-2.5 border-b border-cyan-500/30 bg-cyan-950/20 flex flex-wrap items-end gap-2 text-xs">
-        <select class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-100"
-          [ngModel]="newStandaloneKind()" (ngModelChange)="newStandaloneKind.set($event)">
-          <option value="PadOnly">Pad Only (Sermon / Prayer)</option>
-          <option value="PercussionGroove">Percussion Groove Only</option>
-        </select>
-        <input type="text" placeholder="Title" class="flex-1 min-w-[120px] rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-100"
-          [ngModel]="newStandaloneTitle()" (ngModelChange)="newStandaloneTitle.set($event)" />
-        <select class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-100"
-          [ngModel]="newStandaloneKey()" (ngModelChange)="newStandaloneKey.set($event)">
-          @for (k of chromaticKeys; track k) {
-          <option [value]="k">{{ k }}</option>
-          <option [value]="k + 'm'">{{ k }}m</option>
+      <form id="studio-add-standalone-panel" data-testid="studio-add-standalone-drawer"
+        aria-labelledby="studio-standalone-heading" (ngSubmit)="createStandaloneSlot(false)" novalidate
+        class="px-4 py-3 border-b border-cyan-500/35 bg-cyan-950/20 space-y-3 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h4 id="studio-standalone-heading" class="text-xs font-semibold text-cyan-200">
+            Add Song Without Backing Track (Loop / Pad)
+          </h4>
+          <button hlmBtn variant="ghost" size="xs" type="button" (click)="addStandaloneOpen.set(false)">
+            Cancel
+          </button>
+        </div>
+
+        <fieldset class="flex flex-wrap items-center gap-4">
+          <legend class="sr-only">Slot Mode</legend>
+          <label for="studio-standalone-kind-loop" class="inline-flex items-center gap-1.5 text-zinc-200 cursor-pointer">
+            <input id="studio-standalone-kind-loop" type="radio" name="standaloneKind" value="PercussionGroove"
+              class="accent-cyan-400" [ngModelOptions]="{ standalone: true }"
+              [ngModel]="newStandaloneKind()" (ngModelChange)="onStandaloneKindChange($event)" />
+            <span>Loop Song (No Backing Track)</span>
+          </label>
+          <label for="studio-standalone-kind-pad" class="inline-flex items-center gap-1.5 text-zinc-200 cursor-pointer">
+            <input id="studio-standalone-kind-pad" type="radio" name="standaloneKind" value="PadOnly"
+              class="accent-cyan-400" [ngModelOptions]="{ standalone: true }"
+              [ngModel]="newStandaloneKind()" (ngModelChange)="onStandaloneKindChange($event)" />
+            <span>Pad Underscore (Sermon / Prayer)</span>
+          </label>
+        </fieldset>
+
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-start">
+          <div class="sm:col-span-5 flex flex-col gap-1">
+            <label for="studio-standalone-title" class="text-[11px] font-medium text-zinc-300">
+              Song Title
+              @if (newStandaloneKind() === 'PercussionGroove') {
+              <span aria-hidden="true" class="text-rose-400">*</span>
+              }
+            </label>
+            <input #standaloneTitleInput id="studio-standalone-title" name="standaloneTitle" type="text"
+              data-testid="studio-standalone-title-input"
+              [required]="newStandaloneKind() === 'PercussionGroove'"
+              [attr.aria-invalid]="standaloneTitleError() ? 'true' : null"
+              [attr.aria-describedby]="standaloneTitleError() ? 'studio-standalone-title-err' : null"
+              placeholder="e.g. Way Maker, Praise Medley, Altar Call…"
+              class="rounded border bg-zinc-950 px-2.5 py-1.5 text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-1"
+              [class]="standaloneTitleError() ? 'border-rose-500 focus:ring-rose-500' : 'border-zinc-700 focus:ring-cyan-500/60'"
+              [ngModelOptions]="{ standalone: true }"
+              [ngModel]="newStandaloneTitle()" (ngModelChange)="onStandaloneTitleInput($event)"
+              (blur)="onStandaloneTitleBlur()" />
+            @if (standaloneTitleError(); as titleErr) {
+            <p id="studio-standalone-title-err" role="alert" class="text-[11px] text-rose-300">{{ titleErr }}</p>
+            }
+          </div>
+
+          <div class="sm:col-span-2 flex flex-col gap-1">
+            <label for="studio-standalone-key" class="text-[11px] font-medium text-zinc-300">Key</label>
+            <select id="studio-standalone-key" name="standaloneKey" data-testid="studio-standalone-key-select"
+              class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 font-mono text-zinc-100"
+              [ngModelOptions]="{ standalone: true }"
+              [ngModel]="newStandaloneKey()" (ngModelChange)="newStandaloneKey.set($event)">
+              @for (k of chromaticKeys; track k) {
+              <option [value]="k">{{ k }}</option>
+              <option [value]="k + 'm'">{{ k }}m</option>
+              }
+            </select>
+          </div>
+
+          <div class="sm:col-span-2 flex flex-col gap-1">
+            <label for="studio-standalone-bpm" class="text-[11px] font-medium text-zinc-300">Tempo (BPM)</label>
+            <input #standaloneBpmInput id="studio-standalone-bpm" name="standaloneBpm" type="text" inputmode="decimal"
+              data-testid="studio-standalone-bpm-input"
+              [attr.aria-invalid]="standaloneBpmError() ? 'true' : null"
+              [attr.aria-describedby]="standaloneBpmError() ? 'studio-standalone-bpm-err' : null"
+              placeholder="120"
+              class="rounded border bg-zinc-950 px-2 py-1.5 font-mono text-zinc-100 focus:outline-none focus:ring-1"
+              [class]="standaloneBpmError() ? 'border-rose-500 focus:ring-rose-500' : 'border-zinc-700 focus:ring-cyan-500/60'"
+              [ngModelOptions]="{ standalone: true }"
+              [ngModel]="newStandaloneBpm()" (ngModelChange)="onStandaloneBpmInput($event)"
+              (blur)="onStandaloneBpmBlur()" />
+            @if (standaloneBpmError(); as bpmErr) {
+            <p id="studio-standalone-bpm-err" role="alert" class="text-[11px] text-rose-300">{{ bpmErr }}</p>
+            }
+          </div>
+
+          <div class="sm:col-span-3 flex flex-col gap-1">
+            <label for="studio-standalone-timesig" class="text-[11px] font-medium text-zinc-300">Meter</label>
+            <select id="studio-standalone-timesig" name="standaloneTimeSig" data-testid="studio-standalone-timesig-select"
+              class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-zinc-100"
+              [ngModelOptions]="{ standalone: true }"
+              [ngModel]="newStandaloneTimeSig()" (ngModelChange)="newStandaloneTimeSig.set($event)">
+              @for (opt of timeSignatureOptions; track opt.value) {
+                <option [value]="opt.value">{{ opt.label }}</option>
+              }
+            </select>
+          </div>
+        </div>
+
+        @if (newStandaloneKind() === 'PercussionGroove') {
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+          <div class="sm:col-span-6 flex flex-col gap-1">
+            <label for="studio-standalone-loop" class="text-[11px] font-medium text-zinc-300">
+              Attached Loop (from Loop Library)
+            </label>
+            <select id="studio-standalone-loop" name="standaloneLoop" data-testid="studio-standalone-loop-select"
+              class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-zinc-100"
+              [ngModelOptions]="{ standalone: true }"
+              [ngModel]="newStandaloneLoopSource()" (ngModelChange)="onStandaloneLoopSourceChange($event)">
+              @if (stage.drumLoopSessions().length > 0) {
+              <optgroup label="Saved Drum Loop Sessions">
+                @for (sess of stage.drumLoopSessions(); track sess.id) {
+                <option [value]="'session:' + sess.id">
+                  ★ {{ sess.name }} ({{ sess.sections.length }} sec • {{ sess.bpm | number: '1.0-0' }} BPM)
+                </option>
+                }
+              </optgroup>
+              }
+              @if (stage.percussionLoops().length > 0) {
+              <optgroup label="Saved Custom Loops">
+                @for (lp of stage.percussionLoops(); track lp.id) {
+                <option [value]="'custom:' + lp.id">
+                  ★ {{ lp.name }} ({{ lp.bars_in_cycle }}B)
+                </option>
+                }
+              </optgroup>
+              }
+              <optgroup label="Built-In Styles">
+                @for (opt of percussionStyleOptions; track opt.value) {
+                <option [value]="'style:' + opt.value">[{{ opt.group }}] {{ opt.label }}</option>
+                }
+              </optgroup>
+            </select>
+          </div>
+
+          <div class="sm:col-span-3 flex flex-col gap-1">
+            <label for="studio-standalone-start-sec" class="text-[11px] font-medium text-zinc-300">Start Section</label>
+            <select id="studio-standalone-start-sec" name="standaloneStartSection"
+              class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-zinc-100"
+              [ngModelOptions]="{ standalone: true }"
+              [ngModel]="newStandaloneStartSection()" (ngModelChange)="newStandaloneStartSection.set($event)">
+              @for (sec of standaloneStartSectionOptions(); track sec.id) {
+              <option [value]="sec.id">{{ sec.name }}</option>
+              }
+            </select>
+          </div>
+
+          @if (snap().setlist_sections.length > 0) {
+          <div class="sm:col-span-3 flex flex-col gap-1">
+            <label for="studio-standalone-section" class="text-[11px] font-medium text-zinc-300">Service Section</label>
+            <select id="studio-standalone-section" name="standaloneSection"
+              class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-zinc-100"
+              [ngModelOptions]="{ standalone: true }"
+              [ngModel]="newStandaloneSectionId()" (ngModelChange)="newStandaloneSectionId.set($event)">
+              <option value="">Unsectioned</option>
+              @for (sec of snap().setlist_sections; track sec.id) {
+              <option [value]="sec.id">{{ sec.name }}</option>
+              }
+            </select>
+          </div>
           }
-        </select>
-        <input type="number" min="30" max="260" class="w-16 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-zinc-100"
-          [ngModel]="newStandaloneBpm()" (ngModelChange)="newStandaloneBpm.set($event)" />
-        <select class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-100"
-          [ngModel]="newStandaloneTimeSig()" (ngModelChange)="newStandaloneTimeSig.set($event)">
-          <option value="4/4">4/4</option>
-          <option value="6/8">6/8</option>
-          <option value="12/8">12/8</option>
-          <option value="3/4">3/4</option>
-        </select>
-        @if (snap().setlist_sections.length > 0) {
-        <select class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-100"
-          [ngModel]="newStandaloneSectionId()" (ngModelChange)="newStandaloneSectionId.set($event)">
-          <option value="">Unsectioned</option>
-          @for (sec of snap().setlist_sections; track sec.id) {
-          <option [value]="sec.id">{{ sec.name }}</option>
-          }
-        </select>
+        </div>
+        } @else if (snap().setlist_sections.length > 0) {
+        <div class="flex flex-col gap-1 max-w-xs">
+          <label for="studio-standalone-section-pad" class="text-[11px] font-medium text-zinc-300">Service Section</label>
+          <select id="studio-standalone-section-pad" name="standaloneSectionPad"
+            class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-zinc-100"
+            [ngModelOptions]="{ standalone: true }"
+            [ngModel]="newStandaloneSectionId()" (ngModelChange)="newStandaloneSectionId.set($event)">
+            <option value="">Unsectioned</option>
+            @for (sec of snap().setlist_sections; track sec.id) {
+            <option [value]="sec.id">{{ sec.name }}</option>
+            }
+          </select>
+        </div>
         }
-        <button hlmBtn size="xs" type="button" class="bg-cyan-500 text-zinc-950 hover:bg-cyan-400 font-semibold"
-          (click)="createStandaloneSlot()">
-          Add Slot
-        </button>
-      </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div class="flex items-center gap-2">
+            <input id="studio-standalone-pad" name="standaloneAmbientPad" type="checkbox"
+              data-testid="studio-standalone-pad-checkbox"
+              class="h-3.5 w-3.5 accent-cyan-400 cursor-pointer"
+              [ngModelOptions]="{ standalone: true }"
+              [ngModel]="newStandaloneAmbientPad()" (ngModelChange)="newStandaloneAmbientPad.set($event)" />
+            <label for="studio-standalone-pad" class="text-[11px] text-zinc-300 cursor-pointer select-none">
+              Include Tonic Pad in song key
+            </label>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            @if (newStandaloneKind() === 'PercussionGroove') {
+            <button hlmBtn variant="outline" size="xs" type="button"
+              data-testid="studio-add-and-create-loop-btn"
+              class="border-violet-500/50 text-violet-200 hover:bg-violet-500/15 font-semibold"
+              (click)="createStandaloneSlot(true)">
+              Add &amp; Create New Loop →
+            </button>
+            }
+            <button hlmBtn size="xs" type="submit" data-testid="studio-confirm-standalone-btn"
+              class="bg-cyan-500 text-zinc-950 hover:bg-cyan-400 font-semibold">
+              {{ newStandaloneKind() === 'PercussionGroove' ? '+ Add Loop Song to Setlist' : '+ Add Pad Slot' }}
+            </button>
+          </div>
+        </div>
+      </form>
       }
 
       @if (selectedStudioSlots().length > 0) {
@@ -545,6 +964,15 @@
           class="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-1 text-zinc-100"
           [ngModel]="batchPercussionStyle()" (ngModelChange)="onStudioBatchPercStyleChange($event)">
           <option value="">Style...</option>
+          @if (stage.drumLoopSessions().length > 0) {
+            <optgroup label="Saved Drum Sessions">
+              @for (sess of stage.drumLoopSessions(); track sess.id) {
+                <option [value]="'session:' + sess.id">
+                  ★ {{ sess.name }} ({{ sess.sections.length }} sec)
+                </option>
+              }
+            </optgroup>
+          }
           @if (unsavedCustomLoopPattern(); as unsavedLoop) {
             <optgroup label="Active Custom Loop">
               <option [value]="'custom:' + unsavedLoop.id">
@@ -572,277 +1000,401 @@
       </div>
       }
 
-      <div cdkDropList id="studio-setlist-drop" [cdkDropListData]="snap().setlist_items"
-        (cdkDropListDropped)="onDropOnSetlist($event)"
-        class="p-4 space-y-2 min-h-[420px] max-h-[640px] overflow-y-auto">
-        @if (snap().setlist_items.length === 0) {
-        <div
-          class="h-64 rounded-xl border-2 border-dashed border-zinc-800 bg-zinc-950/50 flex flex-col items-center justify-center p-6 text-center gap-2">
+      <div class="p-4 space-y-2.5 min-h-[420px] max-h-[640px] overflow-y-auto">
+        @if (studioBuckets().length === 0) {
+        <div cdkDropList id="studio-empty-drop" [cdkDropListData]="emptyDropBucket" (cdkDropListDropped)="onDropOnBucket($event)"
+          class="h-64 rounded-xl border-2 border-dashed border-zinc-800 bg-zinc-950/50 flex flex-col items-center justify-center p-6 text-center gap-3">
           <div class="text-sm font-semibold text-zinc-300">Build Your Service Flow</div>
           <p class="text-xs text-zinc-500 max-w-md">
-            Drag any song from the Library on the left—or click <strong>+ Add to Set</strong>—to stack songs, transpose
-            keys, configure ambient pad bridges, and queue transitions.
+            Start with the 6-section Sunday flow (Praise, Worship, Sermonic, Sermon, Ministry, Offering), drag songs from the Library, or add a Loop Song directly.
           </p>
+          <div class="flex flex-wrap items-center justify-center gap-2">
+            <button hlmBtn size="xs" type="button" data-testid="studio-empty-sunday-starter-btn"
+              class="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+              (click)="startSundayStarterSetlist()">
+              + Sunday Starter (6 Sections)
+            </button>
+            <button hlmBtn size="xs" type="button" data-testid="studio-empty-add-loop-song-btn"
+              class="bg-cyan-500 hover:bg-cyan-400 text-zinc-950 font-semibold"
+              (click)="openAddLoopSongDrawer()">
+              + Add Loop Song (No Backing Track)
+            </button>
+          </div>
         </div>
         } @else {
-        @for (item of snap().setlist_items; track item.slot; let idx = $index) {
-        @let isActive = snap().active_setlist_slot === item.slot;
-        @let isSelected = selectedStudioSlot() === item.slot;
-        @if (isSectionBoundary(idx); as secHead) {
-        <div class="px-2.5 py-1 rounded-md border border-zinc-800 bg-zinc-900/90 text-[11px] font-semibold uppercase tracking-wider text-zinc-200 flex items-center justify-between"
-          [style.borderLeft]="'4px solid ' + (secHead.color || '#f59e0b')">
-          <span>{{ secHead.name }} ({{ secHead.kind }})</span>
-        </div>
-        }
-
-        <div cdkDrag class="rounded-xl border transition-all p-3.5 space-y-3" [class]="isActive
-                ? 'border-emerald-500/70 bg-emerald-500/10 shadow-sm'
-                : isSelected
-                  ? 'border-amber-500/60 bg-zinc-950'
-                  : 'border-zinc-800 bg-zinc-950/90 hover:border-zinc-700'"
-          (click)="selectedStudioSlot.set(item.slot)">
-          <!-- Slot Row Header -->
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2.5 min-w-0">
-              <button type="button" cdkDragHandle
-                class="cursor-grab active:cursor-grabbing text-zinc-500 hover:text-zinc-200 px-1 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-xs font-mono"
-                title="Drag to reorder">
-                ⋮⋮
-              </button>
-              <input type="checkbox"
-                [checked]="isStudioSlotChecked(item.slot)"
-                (click)="onToggleStudioMultiSelect(item.slot, $event)"
-                class="h-3.5 w-3.5 accent-amber-500 cursor-pointer shrink-0"
-                aria-label="Select slot for batch edit" />
-              <span
-                class="h-6 w-6 rounded-md bg-zinc-900 border border-zinc-800 flex items-center justify-center font-mono text-xs font-semibold text-zinc-300">
-                {{ item.slot + 1 }}
-              </span>
-              <div class="min-w-0">
-                <div class="flex items-center gap-2">
-                  <span class="text-sm font-semibold text-zinc-100 truncate">{{ item.title }}</span>
-                  @if (item.slot_kind === 'PadOnly') {
-                  <span hlmBadge variant="outline" class="border-sky-500/40 bg-sky-500/10 text-sky-300 text-[10px]">
-                    Pad Underscore
+        <div cdkDropListGroup class="space-y-2.5">
+        @for (bucket of studioBuckets(); track bucket.id) {
+          <div [attr.data-testid]="bucket.section ? 'studio-section-bucket-' + bucket.section.id : 'studio-unsectioned-bucket'"
+            class="rounded-xl border border-zinc-800/90 bg-zinc-950/45 overflow-hidden">
+            @if (bucket.section; as sec) {
+              <div class="px-3 py-2 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-900/90"
+                [style.borderLeft]="'4px solid ' + (sec.color || '#f59e0b')">
+                <button type="button" [attr.aria-pressed]="activeTargetSectionId() === sec.id"
+                  [attr.data-testid]="'studio-target-section-' + sec.id"
+                  (click)="toggleTargetSection(sec.id)"
+                  class="flex flex-wrap items-center gap-2 text-left cursor-pointer group">
+                  <span class="text-xs font-semibold uppercase tracking-wider text-zinc-100 group-hover:text-amber-200">
+                    {{ sec.name }}
                   </span>
-                  } @else if (item.slot_kind === 'PercussionGroove') {
-                  <span hlmBadge variant="outline" class="border-amber-500/40 bg-amber-500/10 text-amber-300 text-[10px]">
-                    Percussion Groove
+                  <span class="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-mono text-zinc-400">
+                    {{ bucket.items.length }} {{ bucket.items.length === 1 ? 'song' : 'songs' }}
                   </span>
+                  @if (activeTargetSectionId() === sec.id) {
+                    <span class="rounded bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                      Adding here
+                    </span>
                   }
-                  @if (isActive) {
-                  <span hlmBadge class="bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px]">
-                    CUED
-                  </span>
-                  }
-                  @if (slotNeedsReview(item)) {
-                  <span hlmBadge variant="outline" data-testid="slot-review-badge"
-                    class="border-cyan-500/40 bg-cyan-500/10 text-cyan-300 text-[10px]">
-                    Review Needed
-                  </span>
-                  }
-                </div>
-                <div class="text-[11px] font-mono text-zinc-400">
-                  Orig {{ item.original_key }} • {{ item.base_bpm | number: '1.0-0' }} BPM • {{ item.crossfade_sec | number: '1.0-1' }}s xfade
+                </button>
+                <div class="flex items-center gap-1.5">
+                  <button hlmBtn variant="ghost" size="xs" type="button"
+                    [attr.data-testid]="'studio-section-add-loop-' + sec.id"
+                    class="text-[11px] text-cyan-300 hover:text-cyan-200"
+                    (click)="openAddLoopSongDrawer({ sectionId: sec.id, kind: sec.kind === 'Sermon' ? 'PadOnly' : 'PercussionGroove' })">
+                    + Loop / Pad
+                  </button>
                 </div>
               </div>
-            </div>
-
-            <div class="flex items-center gap-1">
-              <button hlmBtn variant="ghost" size="xs" type="button"
-                (click)="stage.sendCommand({ type: 'SelectSetlistSlot', payload: item.slot })">
-                Cue
-              </button>
-              <button hlmBtn variant="ghost" size="xs" type="button" (click)="duplicateSlot(item)"
-                title="Duplicate song slot (e.g. reprise)">
-                Dup
-              </button>
-              <button hlmBtn variant="ghost" size="xs" type="button" [disabled]="item.slot === 0"
-                (click)="moveSlot(item.slot, item.slot - 1)">
-                ↑
-              </button>
-              <button hlmBtn variant="ghost" size="xs" type="button"
-                [disabled]="item.slot === snap().setlist_items.length - 1" (click)="moveSlot(item.slot, item.slot + 1)">
-                ↓
-              </button>
-              <button hlmBtn variant="ghost" size="xs" type="button" class="text-zinc-400 hover:text-red-400"
-                (click)="removeSlot(item.slot)">
-                ×
-              </button>
-            </div>
-          </div>
-
-          <!-- Rapid Per-Slot Controls -->
-          <div class="grid grid-cols-1 sm:grid-cols-5 gap-2 pt-2 border-t border-zinc-800/80 text-xs">
-            <!-- Key Transpose -->
-            <div
-              class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex items-center justify-between gap-1">
-              <span class="text-[10px] uppercase tracking-wider text-zinc-500">Key</span>
-              <div class="flex items-center gap-1">
-                <button type="button" class="h-5 w-5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-mono"
-                  (click)="adjustSlotKey(item, -1)">
-                  -
-                </button>
-                <select
-                  class="rounded bg-zinc-950 border border-zinc-700 px-1.5 py-0.5 font-mono font-semibold text-amber-300"
-                  [ngModel]="item.effective_key" (ngModelChange)="setSlotTargetKey(item, $event)">
-                  @for (k of songKeyOptions; track k) {
-                  <option [value]="k">{{ k }}</option>
-                  }
-                </select>
-                <button type="button" class="h-5 w-5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-mono"
-                  (click)="adjustSlotKey(item, 1)">
-                  +
-                </button>
+            } @else if (snap().setlist_sections.length > 0) {
+              <div class="px-3 py-1.5 border-b border-zinc-800/80 bg-zinc-900/60 text-[11px] uppercase tracking-wider font-semibold text-zinc-400">
+                Unsectioned ({{ bucket.items.length }})
               </div>
-            </div>
-
-            <!-- BPM Override -->
-            <div
-              class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex items-center justify-between gap-1">
-              <span class="text-[10px] uppercase tracking-wider text-zinc-500">BPM</span>
-              <input type="text" inputmode="decimal"
-                data-testid="studio-slot-bpm"
-                aria-label="Slot BPM Override"
-                class="w-16 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-right font-mono text-zinc-100"
-                [value]="item.effective_bpm"
-                (change)="setSlotBpm(item, $any($event.target).value)"
-                (blur)="setSlotBpm(item, $any($event.target).value)"
-                (keydown.enter)="!$any($event).isComposing && $any($event.target).blur()" />
-            </div>
-
-            <!-- Per-Song Click Mode -->
-            <div
-              class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex items-center justify-between gap-1">
-              <span class="text-[10px] uppercase tracking-wider text-zinc-500">Click</span>
-              <select
-                data-testid="studio-slot-click-mode"
-                class="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-200"
-                [ngModel]="item.effective_click_mode" (ngModelChange)="setSlotClickMode(item, $event)">
-                <option value="AlwaysOn">Always On</option>
-                <option value="IntroOnly">Intro Only</option>
-                <option value="Off">Off</option>
-              </select>
-            </div>
-
-            <!-- End-of-Song Flow -->
-            <div
-              class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex items-center justify-between gap-1">
-              <span class="text-[10px] uppercase tracking-wider text-zinc-500">Flow</span>
-              <select class="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-200"
-                [ngModel]="item.transition_mode" (ngModelChange)="setSlotTransitionMode(item, $event)">
-                <option value="AutoPause">AutoPause</option>
-                <option value="AutoAdvance">AutoAdvance</option>
-                <option value="ContinueUntilStopped">Continue Until Stopped</option>
-                <option value="Manual">Manual</option>
-              </select>
-            </div>
-
-            <!-- Crossfade Duration -->
-            <div
-              class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex items-center justify-between gap-1">
-              <span class="text-[10px] uppercase tracking-wider text-zinc-500">Xfade (s)</span>
-              <input type="number" min="0" max="10" step="0.5"
-                class="w-14 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-right font-mono text-zinc-100"
-                [ngModel]="item.crossfade_sec" (ngModelChange)="setSlotCrossfadeSec(item, $event)" />
-            </div>
-
-            <!-- Service Section -->
-            @if (snap().setlist_sections.length > 0) {
-            <div
-              class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex items-center justify-between gap-1">
-              <span class="text-[10px] uppercase tracking-wider text-zinc-500">Section</span>
-              <select class="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-200 max-w-[100px]"
-                [ngModel]="item.section_id ?? ''" (ngModelChange)="setSlotSection(item, $event)">
-                <option value="">None</option>
-                @for (sec of snap().setlist_sections; track sec.id) {
-                <option [value]="sec.id">{{ sec.name }}</option>
-                }
-              </select>
-            </div>
             }
 
-            <!-- Percussion Mode & Style / Custom Loop -->
-            <div
-              class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex flex-wrap items-center justify-between gap-1.5">
-              <span class="text-[10px] uppercase tracking-wider text-zinc-500">Perc</span>
-              <select aria-label="Slot Percussion Mode" class="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-200"
-                [ngModel]="item.percussion_lock?.mode ?? 'Off'" (ngModelChange)="setSlotPercussionMode(item, $event)">
-                <option value="Off">Off</option>
-                <option value="Layer">Layer</option>
-                <option value="PercussionOnly">Perc Only</option>
-              </select>
-              <select
-                data-testid="slot-percussion-style-select"
-                aria-label="Slot Percussion Style or Custom Loop"
-                class="max-w-[140px] rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-200"
-                [ngModel]="slotPercussionGrooveValue(item)"
-                (ngModelChange)="setSlotPercussionGroove(item, $event)">
-                @if (item.percussion_lock?.custom_pattern; as activeCustom) {
-                  <optgroup label="Assigned Loop">
-                    <option [value]="'custom:' + activeCustom.id">★ {{ activeCustom.name }}</option>
-                  </optgroup>
-                }
-                @if (stage.percussionLoops().length > 0) {
-                  <optgroup label="Custom Loops">
-                    @for (lp of stage.percussionLoops(); track lp.id) {
-                      <option [value]="'custom:' + lp.id">★ {{ lp.name }}</option>
-                    }
-                  </optgroup>
-                }
-                <optgroup label="Built-In Styles">
-                  @for (opt of percussionStyleOptions; track opt.value) {
-                    <option [value]="'style:' + opt.value">{{ opt.label }}</option>
-                  }
-                </optgroup>
-              </select>
-            </div>
-
-            <!-- Pad Bridge & Preset Lock Status -->
-            <div class="flex items-center gap-1">
-              <button type="button"
-                class="flex-1 rounded-lg border px-2 py-1.5 flex items-center justify-between text-xs cursor-pointer transition-colors"
-                [class]="item.ambient_pad_enabled
-                      ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300'
-                      : 'border-zinc-800 bg-zinc-900/70 text-zinc-400'" (click)="toggleSlotPad(item)">
-                <span class="text-[10px] uppercase tracking-wider">Pad</span>
-                <span class="font-semibold truncate max-w-[90px]">
-                  {{ item.pad_lock ? (item.pad_lock.preset_name || 'Locked') : (item.ambient_pad_enabled ? 'ON' : 'OFF') }}
-                </span>
-              </button>
-              @if (item.pad_lock) {
-                <button type="button"
-                  class="rounded-lg border border-amber-500/40 bg-amber-500/10 px-1.5 py-1.5 text-[10px] text-amber-300 cursor-pointer hover:bg-amber-500/20"
-                  title="Clear Pad Preset Lock (switch to Pass-Through)"
-                  (click)="clearSlotPadLock(item)">
-                  Unlock
+            <div cdkDropList [id]="'studio-bucket-' + bucket.id" [cdkDropListData]="bucket"
+              [cdkDropListConnectedTo]="studioDropListIds()" (cdkDropListDropped)="onDropOnBucket($event)"
+              class="p-2.5 space-y-2 min-h-[48px]">
+              @if (bucket.items.length === 0 && bucket.section) {
+                <button type="button" (click)="toggleTargetSection(bucket.section.id)"
+                  class="w-full rounded-lg border border-dashed border-zinc-800 bg-zinc-900/40 hover:border-amber-500/40 px-3 py-2 text-[11px] text-zinc-400 text-left cursor-pointer transition-colors">
+                  Drop songs here or click to target "{{ bucket.section.name }}"
                 </button>
+              }
+              @for (item of bucket.items; track item.slot) {
+                @let isActive = snap().active_setlist_slot === item.slot;
+                @let isSelected = selectedStudioSlot() === item.slot;
+                <div cdkDrag [cdkDragData]="item" class="rounded-xl border transition-all p-3.5 space-y-3" [class]="isActive
+                        ? 'border-emerald-500/70 bg-emerald-500/10 shadow-sm'
+                        : isSelected
+                          ? 'border-amber-500/60 bg-zinc-950'
+                          : 'border-zinc-800 bg-zinc-950/90 hover:border-zinc-700'"
+                  (click)="selectedStudioSlot.set(item.slot)">
+                  <!-- Slot Row Header -->
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                      <button type="button" cdkDragHandle
+                        class="cursor-grab active:cursor-grabbing text-zinc-500 hover:text-zinc-200 px-1 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-xs font-mono"
+                        title="Drag to reorder">
+                        ⋮⋮
+                      </button>
+                      <input type="checkbox"
+                        [checked]="isStudioSlotChecked(item.slot)"
+                        (click)="onToggleStudioMultiSelect(item.slot, $event)"
+                        class="h-3.5 w-3.5 accent-amber-500 cursor-pointer shrink-0"
+                        aria-label="Select slot for batch edit" />
+                      <span
+                        class="h-6 w-6 rounded-md bg-zinc-900 border border-zinc-800 flex items-center justify-center font-mono text-xs font-semibold text-zinc-300">
+                        {{ item.slot + 1 }}
+                      </span>
+                      <div class="min-w-0">
+                        <div class="flex flex-wrap items-center gap-2">
+                          @if (editingTitleSlot() === item.slot) {
+                          <input type="text" data-testid="slot-rename-input" aria-label="Edit song title"
+                            class="rounded border border-amber-500/60 bg-zinc-950 px-2 py-0.5 text-sm font-semibold text-zinc-100 focus:outline-none"
+                            [ngModel]="editingTitleDraft()" (ngModelChange)="editingTitleDraft.set($event)"
+                            (click)="$event.stopPropagation()"
+                            (blur)="commitRenameSlot(item)"
+                            (keydown.enter)="!$any($event).isComposing && commitRenameSlot(item)"
+                            (keydown.escape)="cancelRenameSlot()" />
+                          } @else {
+                          <span class="text-sm font-semibold text-zinc-100 truncate">{{ item.title }}</span>
+                          @if (item.slot_kind && item.slot_kind !== 'SongBundle') {
+                          <button type="button" data-testid="slot-rename-btn"
+                            class="text-[10px] text-zinc-400 hover:text-amber-300 px-1 py-0.5 rounded border border-zinc-800 bg-zinc-900 cursor-pointer"
+                            (click)="startRenameSlot(item, $event)">
+                            Rename
+                          </button>
+                          }
+                          }
+                          @if (item.slot_kind === 'PadOnly') {
+                          <span hlmBadge variant="outline" class="border-sky-500/40 bg-sky-500/10 text-sky-300 text-[10px]">
+                            Pad Underscore
+                          </span>
+                          } @else if (item.slot_kind === 'PercussionGroove') {
+                          <span hlmBadge variant="outline" data-testid="slot-loop-song-badge"
+                            class="border-amber-500/40 bg-amber-500/10 text-amber-300 text-[10px]">
+                            Loop Song • No Track
+                          </span>
+                          }
+                          @if (isActive) {
+                          <span hlmBadge class="bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px]">
+                            CUED
+                          </span>
+                          }
+                          @if (slotNeedsReview(item)) {
+                          <span hlmBadge variant="outline" data-testid="slot-review-badge"
+                            class="border-cyan-500/40 bg-cyan-500/10 text-cyan-300 text-[10px]">
+                            Review Needed
+                          </span>
+                          }
+                        </div>
+                        <div class="text-[11px] font-mono text-zinc-400">
+                          @if (item.slot_kind === 'PercussionGroove') {
+                          No Backing Track • {{ slotTimeSignatureValue(item) }} • Loop: {{ describeSlotLoop(item) }}
+                          } @else if (item.slot_kind === 'PadOnly') {
+                          Pad Only • {{ slotTimeSignatureValue(item) }} • Key {{ item.effective_key }}
+                          } @else {
+                          Orig {{ item.original_key }} • {{ item.base_bpm | number: '1.0-0' }} BPM • {{ item.crossfade_sec | number: '1.0-1' }}s xfade
+                          }
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="flex items-center gap-1">
+                      <button hlmBtn variant="ghost" size="xs" type="button"
+                        (click)="stage.sendCommand({ type: 'SelectSetlistSlot', payload: item.slot })">
+                        Cue
+                      </button>
+                      <button hlmBtn variant="ghost" size="xs" type="button" (click)="duplicateSlot(item)"
+                        title="Duplicate song slot (e.g. reprise)">
+                        Dup
+                      </button>
+                      <button hlmBtn variant="ghost" size="xs" type="button" [disabled]="item.slot === 0"
+                        (click)="moveSlot(item.slot, item.slot - 1)">
+                        ↑
+                      </button>
+                      <button hlmBtn variant="ghost" size="xs" type="button"
+                        [disabled]="item.slot === snap().setlist_items.length - 1" (click)="moveSlot(item.slot, item.slot + 1)">
+                        ↓
+                      </button>
+                      <button hlmBtn variant="ghost" size="xs" type="button" class="text-zinc-400 hover:text-red-400"
+                        (click)="removeSlot(item.slot)">
+                        ×
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Rapid Per-Slot Controls -->
+                  <div class="grid grid-cols-1 sm:grid-cols-5 gap-2 pt-2 border-t border-zinc-800/80 text-xs">
+                    <!-- Key Transpose -->
+                    <div
+                      class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex items-center justify-between gap-1">
+                      <span class="text-[10px] uppercase tracking-wider text-zinc-500">Key</span>
+                      <div class="flex items-center gap-1">
+                        <button type="button" class="h-5 w-5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-mono"
+                          (click)="adjustSlotKey(item, -1)">
+                          -
+                        </button>
+                        <select
+                          aria-label="Slot Key"
+                          data-testid="studio-slot-key-select"
+                          class="rounded bg-zinc-950 border border-zinc-700 px-1.5 py-0.5 font-mono font-semibold text-amber-300"
+                          [ngModel]="item.effective_key" (ngModelChange)="setSlotTargetKey(item, $event)">
+                          @if (item.slot_kind && item.slot_kind !== 'SongBundle') {
+                            @for (k of chromaticKeys; track k) {
+                              <option [value]="k">{{ k }}</option>
+                              <option [value]="k + 'm'">{{ k }}m</option>
+                            }
+                          } @else {
+                            @for (k of songKeyOptions; track k) {
+                              <option [value]="k">{{ k }}</option>
+                            }
+                          }
+                        </select>
+                        <button type="button" class="h-5 w-5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-mono"
+                          (click)="adjustSlotKey(item, 1)">
+                          +
+                        </button>
+                      </div>
+                    </div>
+
+                    <!-- BPM Override -->
+                    <div
+                      class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex items-center justify-between gap-1">
+                      <span class="text-[10px] uppercase tracking-wider text-zinc-500">BPM</span>
+                      <input type="text" inputmode="decimal"
+                        data-testid="studio-slot-bpm"
+                        aria-label="Slot BPM Override"
+                        class="w-16 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-right font-mono text-zinc-100"
+                        [value]="item.effective_bpm"
+                        (change)="setSlotBpm(item, $any($event.target).value)"
+                        (blur)="setSlotBpm(item, $any($event.target).value)"
+                        (keydown.enter)="!$any($event).isComposing && $any($event.target).blur()" />
+                    </div>
+
+                    <!-- Per-Song Click Mode -->
+                    <div
+                      class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex items-center justify-between gap-1">
+                      <span class="text-[10px] uppercase tracking-wider text-zinc-500">Click</span>
+                      <select
+                        data-testid="studio-slot-click-mode"
+                        class="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-200"
+                        [ngModel]="item.effective_click_mode" (ngModelChange)="setSlotClickMode(item, $event)">
+                        <option value="AlwaysOn">Always On</option>
+                        <option value="IntroOnly">Intro Only</option>
+                        <option value="Off">Off</option>
+                      </select>
+                    </div>
+
+                    <!-- End-of-Song Flow -->
+                    <div
+                      class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex items-center justify-between gap-1">
+                      <span class="text-[10px] uppercase tracking-wider text-zinc-500">Flow</span>
+                      <select class="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-200"
+                        [ngModel]="item.transition_mode" (ngModelChange)="setSlotTransitionMode(item, $event)">
+                        <option value="AutoPause">AutoPause</option>
+                        <option value="AutoAdvance">AutoAdvance</option>
+                        <option value="ContinueUntilStopped">Continue Until Stopped</option>
+                        <option value="Manual">Manual</option>
+                      </select>
+                    </div>
+
+                    <!-- Crossfade Duration -->
+                    <div
+                      class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex items-center justify-between gap-1">
+                      <span class="text-[10px] uppercase tracking-wider text-zinc-500">Xfade (s)</span>
+                      <input type="number" min="0" max="10" step="0.5"
+                        class="w-14 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-right font-mono text-zinc-100"
+                        [ngModel]="item.crossfade_sec" (ngModelChange)="setSlotCrossfadeSec(item, $event)" />
+                    </div>
+
+                    <!-- Service Section -->
+                    @if (snap().setlist_sections.length > 0) {
+                    <div
+                      class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex items-center justify-between gap-1">
+                      <span class="text-[10px] uppercase tracking-wider text-zinc-500">Section</span>
+                      <select class="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-200 max-w-[100px]"
+                        [ngModel]="item.section_id ?? ''" (ngModelChange)="setSlotSection(item, $event)">
+                        <option value="">None</option>
+                        @for (sec of snap().setlist_sections; track sec.id) {
+                        <option [value]="sec.id">{{ sec.name }}</option>
+                        }
+                      </select>
+                    </div>
+                    }
+
+                    <!-- Percussion / Loop Assignment -->
+                    <div
+                      class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex flex-wrap items-center justify-between gap-1.5"
+                      [class.sm:col-span-2]="item.slot_kind === 'PercussionGroove'">
+                      <span class="text-[10px] uppercase tracking-wider text-zinc-500">
+                        {{ item.slot_kind === 'PercussionGroove' ? 'Loop' : 'Perc' }}
+                      </span>
+                      @if (item.slot_kind === 'PercussionGroove') {
+                        <select aria-label="Slot Time Signature" data-testid="slot-time-signature-select"
+                          class="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] font-mono text-zinc-200"
+                          [ngModel]="slotTimeSignatureValue(item)" (ngModelChange)="setSlotTimeSignature(item, $event)">
+                          @for (opt of timeSignatureOptions; track opt.value) {
+                            <option [value]="opt.value">{{ opt.label }}</option>
+                          }
+                        </select>
+                      } @else {
+                        <select aria-label="Slot Percussion Mode" class="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-200"
+                          [ngModel]="item.percussion_lock?.mode ?? 'Off'" (ngModelChange)="setSlotPercussionMode(item, $event)">
+                          <option value="Off">Off</option>
+                          <option value="Layer">Layer</option>
+                          <option value="PercussionOnly">Perc Only</option>
+                        </select>
+                      }
+                      <select
+                        data-testid="slot-percussion-style-select"
+                        aria-label="Slot Percussion Style or Custom Loop"
+                        class="max-w-[160px] rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-200"
+                        [ngModel]="slotPercussionGrooveValue(item)"
+                        (ngModelChange)="setSlotPercussionGroove(item, $event)">
+                        @if (item.percussion_lock?.loop_session_id && !hasSavedSession(item.percussion_lock?.loop_session_id)) {
+                          <optgroup label="Assigned Session">
+                            <option [value]="'session:' + item.percussion_lock!.loop_session_id">
+                              ★ {{ item.percussion_lock!.loop_session_name || item.percussion_lock!.loop_session_id }}
+                            </option>
+                          </optgroup>
+                        }
+                        @if (stage.drumLoopSessions().length > 0) {
+                          <optgroup label="Saved Drum Sessions">
+                            @for (sess of stage.drumLoopSessions(); track sess.id) {
+                              <option [value]="'session:' + sess.id">
+                                ★ {{ sess.name }} ({{ sess.sections.length }} sec)
+                              </option>
+                            }
+                          </optgroup>
+                        }
+                        @if (item.percussion_lock?.custom_pattern && !hasSavedLoop(item.percussion_lock?.custom_pattern?.id)) {
+                          <optgroup label="Assigned Loop">
+                            <option [value]="'custom:' + item.percussion_lock!.custom_pattern!.id">
+                              ★ {{ item.percussion_lock!.custom_pattern!.name }}
+                            </option>
+                          </optgroup>
+                        }
+                        @if (stage.percussionLoops().length > 0) {
+                          <optgroup label="Custom Loops">
+                            @for (lp of stage.percussionLoops(); track lp.id) {
+                              <option [value]="'custom:' + lp.id">★ {{ lp.name }}</option>
+                            }
+                          </optgroup>
+                        }
+                        <optgroup label="Built-In Styles">
+                          @for (opt of percussionStyleOptions; track opt.value) {
+                            <option [value]="'style:' + opt.value">{{ opt.label }}</option>
+                          }
+                        </optgroup>
+                      </select>
+                      @if (item.slot_kind === 'PercussionGroove') {
+                        <button hlmBtn variant="outline" size="xs" type="button" data-testid="slot-edit-loop-btn"
+                          class="border-violet-500/40 text-violet-200 hover:bg-violet-500/15"
+                          (click)="$event.stopPropagation(); openInLoopStudio.emit(item.slot)">
+                          Edit Loop
+                        </button>
+                      }
+                    </div>
+
+                    <!-- Pad Bridge & Preset Lock Status -->
+                    <div class="flex items-center gap-1">
+                      <button type="button"
+                        class="flex-1 rounded-lg border px-2 py-1.5 flex items-center justify-between text-xs cursor-pointer transition-colors"
+                        [class]="item.ambient_pad_enabled
+                              ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300'
+                              : 'border-zinc-800 bg-zinc-900/70 text-zinc-400'" (click)="toggleSlotPad(item)">
+                        <span class="text-[10px] uppercase tracking-wider">Pad</span>
+                        <span class="font-semibold truncate max-w-[90px]">
+                          {{ item.pad_lock ? (item.pad_lock.preset_name || 'Locked') : (item.ambient_pad_enabled ? 'ON' : 'OFF') }}
+                        </span>
+                      </button>
+                      @if (item.pad_lock) {
+                        <button type="button"
+                          class="rounded-lg border border-amber-500/40 bg-amber-500/10 px-1.5 py-1.5 text-[10px] text-amber-300 cursor-pointer hover:bg-amber-500/20"
+                          title="Clear Pad Preset Lock (switch to Pass-Through)"
+                          (click)="clearSlotPadLock(item)">
+                          Unlock
+                        </button>
+                      }
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Harmonic Transition Connector -->
+                @if (transitionBetween(item.slot); as bridge) {
+                <div class="flex items-center justify-center py-0.5">
+                  <div class="inline-flex flex-wrap items-center gap-2 rounded-full border px-3 py-1 text-[11px]" [class]="bridge.tone === 'smooth'
+                            ? 'border-emerald-500/30 bg-emerald-950/30 text-emerald-300'
+                            : bridge.tone === 'lift'
+                              ? 'border-amber-500/30 bg-amber-950/30 text-amber-300'
+                              : 'border-zinc-700 bg-zinc-950 text-zinc-400'">
+                    <span class="font-mono font-semibold">{{ bridge.label }}</span>
+                    <span class="text-zinc-600">•</span>
+                    <span>{{ item.transition_mode }}</span>
+                    <span class="text-zinc-600">•</span>
+                    <span class="text-cyan-300/90">{{ bridge.padBridge }}</span>
+                  </div>
+                </div>
+                }
               }
             </div>
           </div>
-        </div>
-
-        <!-- Harmonic Transition Connector -->
-        @if (transitionBetween(idx); as bridge) {
-        <div class="flex items-center justify-center py-0.5">
-          <div class="inline-flex flex-wrap items-center gap-2 rounded-full border px-3 py-1 text-[11px]" [class]="bridge.tone === 'smooth'
-                    ? 'border-emerald-500/30 bg-emerald-950/30 text-emerald-300'
-                    : bridge.tone === 'lift'
-                      ? 'border-amber-500/30 bg-amber-950/30 text-amber-300'
-                      : 'border-zinc-700 bg-zinc-950 text-zinc-400'">
-            <span class="font-mono font-semibold">{{ bridge.label }}</span>
-            <span class="text-zinc-600">•</span>
-            <span>{{ item.transition_mode }}</span>
-            <span class="text-zinc-600">•</span>
-            <span class="text-cyan-300/90">{{ bridge.padBridge }}</span>
-          </div>
-        </div>
         }
-        }
+        </div>
         }
       </div>
 
-      <!-- Arrangement Preview Footer for Selected Slot -->
+      <!-- Arrangement / Loop Preview Footer for Selected Slot -->
       @if (selectedSlotLibraryEntry(); as selEntry) {
       <div
         class="border-t border-zinc-800 bg-zinc-950/80 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -858,6 +1410,26 @@
           Edit Arrangement in Workbench →
         </button>
       </div>
+      } @else if (selectedSlotDetail(); as selSlot) {
+      @if (selSlot.slot_kind === 'PercussionGroove') {
+      <div
+        class="border-t border-zinc-800 bg-zinc-950/80 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-zinc-500 font-medium mr-1">Attached Loop:</span>
+          <span class="font-semibold text-violet-200 mr-1">{{ describeSlotLoop(selSlot) }}</span>
+          @for (sec of slotLoopSections(selSlot); track sec.id) {
+          <span class="rounded bg-zinc-900 border border-zinc-800 px-2 py-0.5 text-[11px] text-zinc-300">
+            {{ sec.name }}
+          </span>
+          }
+        </div>
+        <button hlmBtn variant="ghost" size="xs" type="button" data-testid="studio-footer-edit-loop-btn"
+          class="text-violet-300 hover:text-violet-200"
+          (click)="openInLoopStudio.emit(selSlot.slot)">
+          Create / Edit Loop in Loop Studio →
+        </button>
+      </div>
+      }
       }
     </section>
   </div>

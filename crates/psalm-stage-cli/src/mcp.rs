@@ -1399,6 +1399,7 @@ fn dispatch_tool_call(manager: &WorkbenchManager, name: &str, args: Value) -> Re
                         .get("is_compound")
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false),
+                    time_signature: None,
                     hits,
                 }
             } else if let Some(clone_val) = args.get("clone_style") {
@@ -1691,7 +1692,7 @@ mod tests {
             json!({ "include_hits": true }),
         )
         .unwrap();
-        assert_eq!(styles["count"], 12);
+        assert_eq!(styles["count"], 15);
 
         let loop_saved = dispatch_tool_call(
             &manager,
@@ -1716,7 +1717,7 @@ mod tests {
             }),
         )
         .unwrap();
-        assert_eq!(kit["sample_count"], 28);
+        assert_eq!(kit["sample_count"], 61);
 
         let exported = dispatch_tool_call(
             &manager,

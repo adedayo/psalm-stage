@@ -1,6 +1,12 @@
-import { TestBed } from '@angular/core/testing';
+import { DeferBlockBehavior, TestBed } from '@angular/core/testing';
 import { App, UI_SESSION_STORAGE_KEY } from './app';
 import { ImportWorkbenchComponent } from './components/import-workbench/import-workbench.component';
+import {
+  defaultLoopSections,
+  defaultPercussionChannels,
+  type CustomPercussionPattern,
+  type DrumLoopSessionPreset,
+} from './models/engine.models';
 import { serializeSetlistManifest } from './models/setlist.helpers';
 import {
   SetlistStudioComponent,
@@ -27,6 +33,7 @@ describe('App', () => {
     window.localStorage.clear();
     await TestBed.configureTestingModule({
       imports: [App],
+      deferBlockBehavior: DeferBlockBehavior.Playthrough,
     }).compileComponents();
   });
 
@@ -1329,7 +1336,7 @@ describe('App', () => {
 
     fixture.detectChanges();
     expect(service.snapshot().percussion_mode).toBe('Off');
-    expect(service.snapshot().percussion_channels.length).toBe(9);
+    expect(service.snapshot().percussion_channels.length).toBe(20);
 
     app.onPercussionMode('PercussionOnly');
     app.onPercussionStyle('Woro');
@@ -2708,5 +2715,1096 @@ describe('App', () => {
       '[data-testid="workbench-iem-cues-status"]',
     ) as HTMLElement;
     expect(statusAfter.textContent?.trim()).toBe('IEM Cues Ready');
+  });
+
+  it('should render Drum Loop Sections on Live Stage with instant/next-bar switching, accent toggle, MIDI learn, keyboard shortcuts, and inline customization', async () => {
+    const fixture = TestBed.createComponent(App);
+    const service = TestBed.inject(PsalmStageService);
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    // Create a Worship Drum Loop Session starting on Quiet
+    await service.sendCommand({
+      type: 'AddStandaloneSetlistSlot',
+      payload: {
+        title: 'Worship Loop — 6/8',
+        slot_kind: 'PercussionGroove',
+        key: 'G',
+        bpm: 72,
+        time_signature: [6, 8],
+        section_id: null,
+        insert_at: null,
+        percussion_style: 'Worship68',
+        starting_loop_section_id: 'quiet',
+      },
+    });
+    await service.sendCommand({ type: 'SelectSetlistSlot', payload: 0 });
+    fixture.detectChanges();
+
+    // Primary top-left card morphs into Drum Loop Sections with 4 default pads
+    const heading = fixture.nativeElement.querySelector(
+      '[data-testid="drum-loop-sections-heading"]',
+    ) as HTMLElement;
+    expect(heading?.textContent?.trim()).toBe('Drum Loop Sections');
+
+    const stylePill = fixture.nativeElement.querySelector(
+      '[data-testid="drum-loop-active-style-pill"]',
+    ) as HTMLElement;
+    expect(stylePill?.textContent?.trim()).toBe('Worship 6/8');
+
+    expect(service.snapshot().active_slot_kind).toBe('PercussionGroove');
+    expect(service.snapshot().active_loop_section_id).toBe('quiet');
+    expect(service.snapshot().loop_sections.map((s) => s.name)).toEqual([
+      'Quiet',
+      'Groove',
+      'Build',
+      'Full',
+    ]);
+
+    // Start playing and switch immediately (Instant mode) from Quiet -> Full
+    await service.sendCommand({ type: 'Play' });
+    fixture.detectChanges();
+
+    const fullPad = fixture.nativeElement.querySelector(
+      '[data-testid="loop-section-pad-full"]',
+    ) as HTMLButtonElement;
+    expect(fullPad).toBeTruthy();
+    fullPad.click();
+    await Promise.resolve();
+    fixture.detectChanges();
+    expect(service.snapshot().active_loop_section_id).toBe('full');
+    expect(service.snapshot().armed_loop_section_id).toBeNull();
+    expect(service.snapshot().percussion_intensity).toBe('High');
+
+    // Keyboard shortcut '1' switches back immediately to Quiet
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
+    await Promise.resolve();
+    fixture.detectChanges();
+    expect(service.snapshot().active_loop_section_id).toBe('quiet');
+    expect(service.snapshot().percussion_intensity).toBe('Low');
+
+    // Switch timing to NextBar -> tapping Build arms it instead of immediate jump
+    const nextBarBtn = fixture.nativeElement.querySelector(
+      '[data-testid="loop-switch-nextbar"]',
+    ) as HTMLButtonElement;
+    nextBarBtn.click();
+    await Promise.resolve();
+    fixture.detectChanges();
+    expect(service.snapshot().loop_switch_timing).toBe('NextBar');
+
+    const buildPad = fixture.nativeElement.querySelector(
+      '[data-testid="loop-section-pad-build"]',
+    ) as HTMLButtonElement;
+    buildPad.click();
+    await Promise.resolve();
+    fixture.detectChanges();
+    expect(service.snapshot().active_loop_section_id).toBe('quiet');
+    expect(service.snapshot().armed_loop_section_id).toBe('build');
+
+    // Switching back to Instant commits armed Build immediately
+    const instantBtn = fixture.nativeElement.querySelector(
+      '[data-testid="loop-switch-instant"]',
+    ) as HTMLButtonElement;
+    instantBtn.click();
+    await Promise.resolve();
+    fixture.detectChanges();
+    expect(service.snapshot().active_loop_section_id).toBe('build');
+    expect(service.snapshot().armed_loop_section_id).toBeNull();
+
+    // Toggle Beat-1 transition accent off & back on
+    const accentBtn = fixture.nativeElement.querySelector(
+      '[data-testid="loop-transition-accent-toggle"]',
+    ) as HTMLButtonElement;
+    expect(service.snapshot().loop_transition_accent).toBe(true);
+    accentBtn.click();
+    await Promise.resolve();
+    fixture.detectChanges();
+    expect(service.snapshot().loop_transition_accent).toBe(false);
+
+    // MIDI Assign Mode maps LoopSectionBySlot(3) when clicking #4 Full pad
+    service.midiAssignMode.set(true);
+    fixture.detectChanges();
+    fullPad.click();
+    fixture.detectChanges();
+    expect(service.listeningTarget()?.target).toEqual({ type: 'LoopSectionBySlot', value: 3 });
+    service.cancelListening();
+    service.midiAssignMode.set(false);
+    fixture.detectChanges();
+
+    // Customize inline drawer can add a 5th Breakdown section and save
+    const customizeBtn = fixture.nativeElement.querySelector(
+      '[data-testid="loop-sections-customize-btn"]',
+    ) as HTMLButtonElement;
+    customizeBtn.click();
+    fixture.detectChanges();
+
+    const addSecBtn = fixture.nativeElement.querySelector(
+      '[data-testid="loop-sections-add-btn"]',
+    ) as HTMLButtonElement;
+    addSecBtn.click();
+    fixture.detectChanges();
+
+    const saveSecBtn = fixture.nativeElement.querySelector(
+      '[data-testid="loop-sections-save-btn"]',
+    ) as HTMLButtonElement;
+    saveSecBtn.click();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(service.snapshot().loop_sections.length).toBe(5);
+    expect(service.snapshot().loop_sections[4].name).toContain('Breakdown');
+  });
+
+  it('should build multi-section Drum Loop Sessions in Loop Studio with extensible 20-instrument palette (Gangan, Djembe, Sekere, SteelDrum), custom WAVs, and session presets', async () => {
+    const fixture = TestBed.createComponent(App);
+    const service = TestBed.inject(PsalmStageService);
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    // Switch to Loop Studio tab
+    (
+      fixture.nativeElement.querySelector('[data-testid="workspace-tab-loops"]') as HTMLButtonElement
+    ).click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    // Verify 4 default section tabs (Quiet / Groove / Build / Full) are rendered
+    const quietTab = fixture.nativeElement.querySelector(
+      '[data-testid="loop-studio-section-tab-quiet"]',
+    ) as HTMLButtonElement;
+    const fullTab = fixture.nativeElement.querySelector(
+      '[data-testid="loop-studio-section-tab-full"]',
+    ) as HTMLButtonElement;
+    expect(quietTab).toBeTruthy();
+    expect(fullTab).toBeTruthy();
+
+    // Open the extensible 20-instrument Palette Drawer and add Gangan, Djembe, Sekere, SteelDrum
+    const paletteBtn = fixture.nativeElement.querySelector(
+      '[data-testid="loop-open-palette-btn"]',
+    ) as HTMLButtonElement;
+    paletteBtn.click();
+    fixture.detectChanges();
+
+    expect(
+      fixture.nativeElement.querySelector('[data-testid="loop-instrument-palette-drawer"]'),
+    ).toBeTruthy();
+
+    for (const inst of ['Gangan', 'Djembe', 'Sekere', 'SteelDrum'] as const) {
+      const addBtn = fixture.nativeElement.querySelector(
+        `[data-testid="palette-add-${inst}"]`,
+      ) as HTMLButtonElement | null;
+      if (addBtn) {
+        addBtn.click();
+        fixture.detectChanges();
+      }
+      expect(
+        fixture.nativeElement.querySelector(`[data-testid="loop-rack-row-${inst}"]`),
+      ).toBeTruthy();
+    }
+
+    // Close palette and paint Gangan + SteelDrum hits specifically into the Full section
+    paletteBtn.click();
+    fixture.detectChanges();
+
+    fullTab.click();
+    fixture.detectChanges();
+
+    const ganganStep0 = fixture.nativeElement.querySelector(
+      '[data-testid="loop-pad-Gangan-0"]',
+    ) as HTMLButtonElement;
+    const steelStep4 = fixture.nativeElement.querySelector(
+      '[data-testid="loop-pad-SteelDrum-4"]',
+    ) as HTMLButtonElement;
+    expect(ganganStep0).toBeTruthy();
+    expect(steelStep4).toBeTruthy();
+    ganganStep0.click();
+    steelStep4.click();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    // Load a custom WAV onto Gangan channel & verify sample_path stored
+    const ganganWavBtn = fixture.nativeElement.querySelector(
+      '[data-testid="loop-inst-wav-Gangan"]',
+    ) as HTMLButtonElement;
+    expect(ganganWavBtn).toBeTruthy();
+    ganganWavBtn.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+    const ganganCh = service.snapshot().percussion_channels.find((c) => c.instrument === 'Gangan');
+    expect(ganganCh?.sample_path).toContain('.wav');
+
+    // Toggle SteelDrum key-follow badge
+    const steelKeyBtn = fixture.nativeElement.querySelector(
+      '[data-testid="loop-key-follow-SteelDrum"]',
+    ) as HTMLButtonElement;
+    expect(steelKeyBtn).toBeTruthy();
+    const initialFollow = service
+      .snapshot()
+      .percussion_channels.find((c) => c.instrument === 'SteelDrum')?.follow_song_key;
+    expect(initialFollow).toBe(true);
+    steelKeyBtn.click();
+    await Promise.resolve();
+    fixture.detectChanges();
+    expect(
+      service.snapshot().percussion_channels.find((c) => c.instrument === 'SteelDrum')
+        ?.follow_song_key,
+    ).toBe(false);
+
+    // Import a sample pack folder
+    const importPackBtn = fixture.nativeElement.querySelector(
+      '[data-testid="loop-import-sample-pack-btn"]',
+    ) as HTMLButtonElement;
+    importPackBtn.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+    expect(service.percussionKits().length).toBeGreaterThanOrEqual(1);
+
+    // Save the multi-section Drum Loop Session and verify it persists in drumLoopSessions
+    const titleInput = fixture.nativeElement.querySelector(
+      '[data-testid="loop-studio-title-input"]',
+    ) as HTMLInputElement;
+    titleInput.value = 'Sunday Alujo Praise';
+    titleInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    const saveSessBtn = fixture.nativeElement.querySelector(
+      '[data-testid="loop-save-session-btn"]',
+    ) as HTMLButtonElement;
+    saveSessBtn.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(service.drumLoopSessions().some((s) => s.name === 'Sunday Alujo Praise')).toBe(true);
+
+    // Add the session directly to the Sunday Setlist and verify Live Stage switches into Drum Loop Sections
+    const addToSetlistBtn = fixture.nativeElement.querySelector(
+      '[data-testid="loop-add-session-to-setlist-btn"]',
+    ) as HTMLButtonElement;
+    addToSetlistBtn.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(service.snapshot().active_slot_kind).toBe('PercussionGroove');
+    expect(service.snapshot().setlist_items.some((it) => it.title === 'Sunday Alujo Praise')).toBe(
+      true,
+    );
+  });
+
+  it('adds backing-track-free Loop Songs in Setlist Studio with validation, Loop Library selection, and Tonic Pad control', async () => {
+    const fixture = TestBed.createComponent(SetlistStudioComponent);
+    const studio = fixture.componentInstance;
+    const service = TestBed.inject(PsalmStageService);
+
+    const quietPattern: CustomPercussionPattern = {
+      id: 'sunday-alujo-quiet',
+      name: 'Sunday Alujo Quiet',
+      steps_per_bar: 16,
+      bars_in_cycle: 1,
+      swing: 0.04,
+      is_compound: false,
+      hits: [
+        { step: 0, instrument: 'Kick', velocity: 0.9, variant: 'Standard', min_intensity: 'Low' },
+      ],
+    };
+    const savedSession: DrumLoopSessionPreset = {
+      id: 'sunday-alujo',
+      name: 'Sunday Alujo',
+      style: 'AlujoPraise',
+      bpm: 126,
+      time_signature: [4, 4],
+      active_instruments: ['Kick', 'Gangan'],
+      kit_dir: null,
+      kit_name: null,
+      room_mix: 0.25,
+      loop_switch_timing: 'Instant',
+      loop_transition_accent: true,
+      channels: defaultPercussionChannels(),
+      sections: defaultLoopSections().map((sec, idx) =>
+        idx === 0 ? { ...sec, custom_pattern: quietPattern } : sec,
+      ),
+    };
+    await service.saveDrumLoopSession(savedSession);
+
+    const savedCustom: CustomPercussionPattern = {
+      id: 'pocket-eight',
+      name: 'Pocket Eight',
+      steps_per_bar: 16,
+      bars_in_cycle: 2,
+      swing: 0.02,
+      is_compound: false,
+      hits: [
+        { step: 0, instrument: 'Kick', velocity: 0.92, variant: 'Accent', min_intensity: 'Low' },
+      ],
+    };
+    await service.savePercussionLoop(savedCustom);
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    const addBtn = host.querySelector('[data-testid="studio-add-loop-song-btn"]') as HTMLButtonElement;
+    addBtn.click();
+    fixture.detectChanges();
+
+    const titleInput = host.querySelector(
+      '[data-testid="studio-standalone-title-input"]',
+    ) as HTMLInputElement;
+    const confirmBtn = host.querySelector(
+      '[data-testid="studio-confirm-standalone-btn"]',
+    ) as HTMLButtonElement;
+
+    // Submitting with blank title must fail validation and mark aria-invalid="true"
+    confirmBtn.click();
+    fixture.detectChanges();
+    expect(service.snapshot().setlist_items.length).toBe(0);
+    expect(titleInput.getAttribute('aria-invalid')).toBe('true');
+
+    // 1) Add Loop Song attached to Saved Drum Loop Session
+    titleInput.value = 'Way Maker';
+    titleInput.dispatchEvent(new Event('input'));
+    const keySelect = host.querySelector(
+      '[data-testid="studio-standalone-key-select"]',
+    ) as HTMLSelectElement;
+    keySelect.value = 'Em';
+    keySelect.dispatchEvent(new Event('change'));
+    const loopSelect = host.querySelector(
+      '[data-testid="studio-standalone-loop-select"]',
+    ) as HTMLSelectElement;
+    loopSelect.value = 'session:sunday-alujo';
+    loopSelect.dispatchEvent(new Event('change'));
+    const bpmInput = host.querySelector(
+      '[data-testid="studio-standalone-bpm-input"]',
+    ) as HTMLInputElement;
+    bpmInput.value = '128';
+    bpmInput.dispatchEvent(new Event('input'));
+    const padCheck = host.querySelector(
+      '[data-testid="studio-standalone-pad-checkbox"]',
+    ) as HTMLInputElement;
+    padCheck.click();
+    fixture.detectChanges();
+
+    confirmBtn.click();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(service.snapshot().setlist_items.length).toBe(1);
+    const slot0 = service.snapshot().setlist_items[0];
+    expect(slot0.title).toBe('Way Maker');
+    expect(slot0.song_dir).toBeNull();
+    expect(slot0.slot_kind).toBe('PercussionGroove');
+    expect(slot0.effective_key).toBe('Em');
+    expect(slot0.effective_bpm).toBe(128);
+    expect(slot0.time_signature).toEqual([4, 4]);
+    expect(slot0.ambient_pad_enabled).toBe(true);
+    expect(slot0.percussion_lock?.loop_session_id).toBe('sunday-alujo');
+    expect(slot0.percussion_lock?.loop_sections?.[0]?.custom_pattern?.id).toBe('sunday-alujo-quiet');
+
+    // 2) Add Loop Song attached to Saved Custom Loop (without Tonic Pad)
+    studio.openAddLoopSongDrawer();
+    fixture.detectChanges();
+    const title2 = host.querySelector(
+      '[data-testid="studio-standalone-title-input"]',
+    ) as HTMLInputElement;
+    title2.value = 'Altar Chorus';
+    title2.dispatchEvent(new Event('input'));
+    const loop2 = host.querySelector(
+      '[data-testid="studio-standalone-loop-select"]',
+    ) as HTMLSelectElement;
+    loop2.value = 'custom:pocket-eight';
+    loop2.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    await studio.createStandaloneSlot(false);
+    fixture.detectChanges();
+
+    const slot1 = service.snapshot().setlist_items[1];
+    expect(slot1.title).toBe('Altar Chorus');
+    expect(slot1.song_dir).toBeNull();
+    expect(slot1.ambient_pad_enabled).toBe(false);
+    expect(slot1.percussion_lock?.custom_pattern?.id).toBe('pocket-eight');
+
+    // 3) Add Loop Song attached to Built-In Style (Worship 6/8)
+    studio.openAddLoopSongDrawer({
+      loopSource: 'style:Worship68',
+      title: 'Holy Forever',
+      bpm: 72,
+      timeSig: '6/8',
+    });
+    await studio.createStandaloneSlot(false);
+    const slot2 = service.snapshot().setlist_items[2];
+    expect(slot2.title).toBe('Holy Forever');
+    expect(slot2.time_signature).toEqual([6, 8]);
+    expect(slot2.percussion_lock?.style).toBe('Worship68');
+    expect(slot2.percussion_lock?.custom_pattern).toBeNull();
+  });
+
+  it('supports Loop Library tab navigation (including Arrow keys), filtering, + Add as Song, and Attach to #N', async () => {
+    const fixture = TestBed.createComponent(SetlistStudioComponent);
+    const studio = fixture.componentInstance;
+    const service = TestBed.inject(PsalmStageService);
+
+    await service.saveDrumLoopSession({
+      id: 'makossa-night',
+      name: 'Makossa Night',
+      style: 'Makossa',
+      bpm: 132,
+      time_signature: [4, 4],
+      active_instruments: ['Kick', 'Snare'],
+      kit_dir: null,
+      kit_name: null,
+      room_mix: 0.2,
+      loop_switch_timing: 'Instant',
+      loop_transition_accent: true,
+      channels: defaultPercussionChannels(),
+      sections: defaultLoopSections(),
+    });
+    await service.sendCommand({
+      type: 'AddStandaloneSetlistSlot',
+      payload: {
+        title: 'Opening Praise',
+        slot_kind: 'PercussionGroove',
+        key: 'G',
+        bpm: 120,
+        time_signature: [4, 4],
+        percussion_style: 'Worship44',
+      },
+    });
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    const songsTab = host.querySelector('[data-testid="studio-tab-songs"]') as HTMLButtonElement;
+    const loopsTab = host.querySelector('[data-testid="studio-tab-loops"]') as HTMLButtonElement;
+    expect(songsTab.getAttribute('aria-selected')).toBe('true');
+
+    // Keyboard ArrowRight switches tab selection cleanly
+    const tablist = songsTab.parentElement!;
+    tablist.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    fixture.detectChanges();
+    expect(studio.leftPaneTab()).toBe('loops');
+    expect(loopsTab.getAttribute('aria-selected')).toBe('true');
+
+    // Filter Loop Library and attach Makossa Night session directly to Slot #1
+    studio.loopSearchQuery.set('makossa');
+    fixture.detectChanges();
+    const attachBtn = host.querySelector(
+      '[data-testid="loop-lib-attach-session-makossa-night"]',
+    ) as HTMLButtonElement;
+    expect(attachBtn).toBeTruthy();
+    attachBtn.click();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(service.snapshot().setlist_items[0].percussion_lock?.loop_session_id).toBe(
+      'makossa-night',
+    );
+
+    // Click + Add as Song pre-fills Add Loop Song drawer with Makossa Night metadata
+    const addAsSongBtn = host.querySelector(
+      '[data-testid="loop-lib-add-session-makossa-night"]',
+    ) as HTMLButtonElement;
+    addAsSongBtn.click();
+    fixture.detectChanges();
+    expect(studio.addStandaloneOpen()).toBe(true);
+    expect(studio.newStandaloneTitle()).toBe('Makossa Night');
+    expect(studio.newStandaloneBpm()).toBe('132');
+    expect(studio.newStandaloneLoopSource()).toBe('session:makossa-night');
+
+    // ArrowLeft switches back to Song Library tab
+    tablist.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    fixture.detectChanges();
+    expect(studio.leftPaneTab()).toBe('songs');
+  });
+
+  it('allows inline rename, Major-to-Minor key edits, BPM & meter changes, loop swaps, and duplication for standalone Loop Songs', async () => {
+    const fixture = TestBed.createComponent(SetlistStudioComponent);
+    const studio = fixture.componentInstance;
+    const service = TestBed.inject(PsalmStageService);
+
+    const sessPat: CustomPercussionPattern = {
+      id: 'sess-pat',
+      name: 'Sess Pat',
+      steps_per_bar: 16,
+      bars_in_cycle: 1,
+      swing: 0,
+      is_compound: false,
+      hits: [
+        { step: 0, instrument: 'Kick', velocity: 0.9, variant: 'Standard', min_intensity: 'Low' },
+      ],
+    };
+    await service.saveDrumLoopSession({
+      id: 'alujo-session',
+      name: 'Alujo Session',
+      style: 'AlujoPraise',
+      bpm: 124,
+      time_signature: [4, 4],
+      active_instruments: ['Kick'],
+      kit_dir: null,
+      kit_name: null,
+      room_mix: 0.2,
+      loop_switch_timing: 'Instant',
+      loop_transition_accent: true,
+      channels: defaultPercussionChannels(),
+      sections: defaultLoopSections().map((sec, idx) =>
+        idx === 0 ? { ...sec, custom_pattern: sessPat } : sec,
+      ),
+    });
+
+    await service.sendCommand({
+      type: 'AddStandaloneSetlistSlot',
+      payload: {
+        title: 'Medley Part 1',
+        slot_kind: 'PercussionGroove',
+        key: 'G',
+        bpm: 124,
+        time_signature: [4, 4],
+        percussion_style: 'AlujoPraise',
+      },
+    });
+    await studio.setSlotPercussionGroove(
+      service.snapshot().setlist_items[0],
+      'session:alujo-session',
+    );
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    const renameBtn = host.querySelector('[data-testid="slot-rename-btn"]') as HTMLButtonElement;
+    renameBtn.click();
+    fixture.detectChanges();
+
+    const renameInput = host.querySelector('[data-testid="slot-rename-input"]') as HTMLInputElement;
+    renameInput.value = 'Great Are You Lord';
+    renameInput.dispatchEvent(new Event('input'));
+    renameInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(service.snapshot().setlist_items[0].title).toBe('Great Are You Lord');
+
+    // Change Major G -> Minor Em and Meter 4/4 -> 6/8
+    await studio.setSlotTargetKey(service.snapshot().setlist_items[0], 'Em');
+    await studio.setSlotTimeSignature(service.snapshot().setlist_items[0], '6/8');
+    await studio.setSlotBpm(service.snapshot().setlist_items[0], 68);
+    fixture.detectChanges();
+
+    const updated = service.snapshot().setlist_items[0];
+    expect(updated.original_key).toBe('Em');
+    expect(updated.effective_key).toBe('Em');
+    expect(updated.time_signature).toEqual([6, 8]);
+    expect(updated.effective_bpm).toBe(68);
+
+    // Swap attached loop from session -> built-in Worship68: clears stale session ID & per-section patterns
+    await studio.setSlotPercussionGroove(updated, 'style:Worship68');
+    const afterSwap = service.snapshot().setlist_items[0];
+    expect(afterSwap.percussion_lock?.style).toBe('Worship68');
+    expect(afterSwap.percussion_lock?.loop_session_id).toBeNull();
+    expect(
+      afterSwap.percussion_lock?.loop_sections?.every((sec) => sec.custom_pattern === null),
+    ).toBe(true);
+
+    // Duplicate standalone Loop Song slot cleanly (works even with song_dir === null)
+    await studio.duplicateSlot(afterSwap);
+    expect(service.snapshot().setlist_items.length).toBe(2);
+    expect(service.snapshot().setlist_items[1].title).toBe('Great Are You Lord');
+    expect(service.snapshot().setlist_items[1].song_dir).toBeNull();
+    expect(service.snapshot().setlist_items[1].effective_key).toBe('Em');
+  });
+
+  it('completes Setlist Studio <-> Loop Studio round-trip for creating/saving/attaching and cancelling cleanly', async () => {
+    const fixture = TestBed.createComponent(App);
+    const service = TestBed.inject(PsalmStageService);
+    const app = fixture.componentInstance as unknown as {
+      workspaceMode: () => string;
+      loopStudioTargetSlot: () => number | null;
+      setWorkspaceMode: (m: 'stage' | 'studio' | 'loops' | 'workbench') => void;
+    };
+    app.setWorkspaceMode('studio');
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    (host.querySelector('[data-testid="studio-add-loop-song-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    const titleInput = host.querySelector(
+      '[data-testid="studio-standalone-title-input"]',
+    ) as HTMLInputElement;
+    titleInput.value = 'Praise Anthem';
+    titleInput.dispatchEvent(new Event('input'));
+    const bpmInput = host.querySelector(
+      '[data-testid="studio-standalone-bpm-input"]',
+    ) as HTMLInputElement;
+    bpmInput.value = '134';
+    bpmInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    // Click "Add & Create New Loop ->"
+    (host.querySelector('[data-testid="studio-add-and-create-loop-btn"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(app.workspaceMode()).toBe('loops');
+    expect(app.loopStudioTargetSlot()).toBe(0);
+    const banner = host.querySelector('[data-testid="loop-studio-target-slot-banner"]') as HTMLElement;
+    expect(banner?.textContent).toContain('Praise Anthem');
+
+    // Rename loop in Loop Studio and click "Save & Attach Loop"
+    const loopTitleInput = host.querySelector(
+      '[data-testid="loop-studio-title-input"]',
+    ) as HTMLInputElement;
+    loopTitleInput.value = 'Praise Anthem Loop';
+    loopTitleInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    (host.querySelector('[data-testid="loop-attach-to-slot-btn"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(app.workspaceMode()).toBe('studio');
+    expect(app.loopStudioTargetSlot()).toBeNull();
+    expect(service.drumLoopSessions().some((s) => s.name === 'Praise Anthem Loop')).toBe(true);
+    expect(service.snapshot().setlist_items[0].percussion_lock?.loop_session_name).toBe(
+      'Praise Anthem Loop',
+    );
+
+    // Re-open Edit Loop on slot 0, then Cancel ("Back to Setlist Studio"): must preserve original lock cleanly
+    (host.querySelector('[data-testid="slot-edit-loop-btn"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(app.workspaceMode()).toBe('loops');
+
+    (host.querySelector('[data-testid="loop-cancel-attach-btn"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(app.workspaceMode()).toBe('studio');
+    expect(service.snapshot().setlist_items[0].percussion_lock?.loop_session_name).toBe(
+      'Praise Anthem Loop',
+    );
+  });
+
+  it('adjusts Loop Studio grid subdivision, beat headers, audition clock, and saved loops across time signatures', async () => {
+    const service = TestBed.inject(PsalmStageService);
+    await service.sendCommand({
+      type: 'SetCustomPercussionPattern',
+      payload: {
+        id: 'meter-test',
+        name: 'Meter Test Loop',
+        steps_per_bar: 16,
+        bars_in_cycle: 1,
+        swing: 0.0,
+        is_compound: false,
+        time_signature: [4, 4],
+        hits: [
+          { step: 0, instrument: 'Kick', variant: 'Accent', velocity: 0.95, min_intensity: 'Low' },
+          { step: 4, instrument: 'Snare', variant: 'Standard', velocity: 0.85, min_intensity: 'Low' },
+          { step: 8, instrument: 'Kick', variant: 'Standard', velocity: 0.9, min_intensity: 'Low' },
+          { step: 12, instrument: 'Snare', variant: 'Standard', velocity: 0.85, min_intensity: 'Low' },
+        ],
+      },
+    });
+
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance as unknown as {
+      workspaceMode: () => string;
+      setWorkspaceMode: (m: 'stage' | 'studio' | 'loops' | 'workbench') => void;
+    };
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const host = fixture.nativeElement as HTMLElement;
+    (host.querySelector('[data-testid="workspace-tab-loops"]') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const timeSigSelect = host.querySelector(
+      '[data-testid="loop-studio-time-sig-select"]',
+    ) as HTMLSelectElement;
+    const gridSelect = host.querySelector(
+      '[data-testid="loop-studio-grid-select"]',
+    ) as HTMLSelectElement;
+    expect(timeSigSelect).toBeTruthy();
+    expect(timeSigSelect.value).toBe('4/4');
+    expect(Array.from(gridSelect.options).map((o) => o.textContent?.trim())).toEqual([
+      '8th Notes (8 Steps)',
+      '16th Notes (16 Steps)',
+      'Triplets (12 Steps)',
+    ]);
+
+    // Switch 4/4 -> 3/4: keeps Beats 1, 2, 3 at [0, 4, 8], updates all sections & beat headers, audition clock = 3 bpb
+    timeSigSelect.value = '3/4';
+    timeSigSelect.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(Array.from(gridSelect.options).map((o) => o.textContent?.trim())).toEqual([
+      '8th Notes (6 Steps)',
+      '16th Notes (12 Steps)',
+      'Triplets (9 Steps)',
+    ]);
+    const pat34 = service.snapshot().percussion_custom_pattern;
+    expect(pat34?.time_signature).toEqual([3, 4]);
+    expect(pat34?.steps_per_bar).toBe(12);
+    expect(pat34?.is_compound).toBe(false);
+    expect(pat34?.hits.map((h) => h.step)).toEqual([0, 4, 8]);
+    expect(
+      service.snapshot().loop_sections.every(
+        (sec) => sec.custom_pattern?.time_signature?.[0] === 3 && sec.custom_pattern?.steps_per_bar === 12,
+      ),
+    ).toBe(true);
+
+    const beatHeaders34 = Array.from(host.querySelectorAll('[data-testid^="loop-beat-header-"]')).map(
+      (el) => el.textContent?.trim(),
+    );
+    expect(beatHeaders34).toEqual(['1', '2', '3']);
+
+    // Start audition in 3/4: click/bar clock tracks 3 beats per bar
+    (host.querySelector('[data-testid="loop-studio-play-btn"]') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    expect(service.snapshot().percussion_audition_playing).toBe(true);
+    expect(service.snapshot().percussion_audition_bpb).toBe(3);
+
+    // Switch grid inside 3/4 to 8th Notes (6 Steps) then Triplets (9 Steps), keeping 3/4 time signature
+    const opt34Eighth = Array.from(gridSelect.options).find((o) =>
+      o.textContent?.includes('8th Notes (6 Steps)'),
+    )!;
+    gridSelect.value = opt34Eighth.value;
+    gridSelect.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(service.snapshot().percussion_custom_pattern?.time_signature).toEqual([3, 4]);
+    expect(service.snapshot().percussion_custom_pattern?.steps_per_bar).toBe(6);
+
+    const opt34Triplet = Array.from(gridSelect.options).find((o) =>
+      o.textContent?.includes('Triplets (9 Steps)'),
+    )!;
+    gridSelect.value = opt34Triplet.value;
+    gridSelect.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(service.snapshot().percussion_custom_pattern?.time_signature).toEqual([3, 4]);
+    expect(service.snapshot().percussion_custom_pattern?.steps_per_bar).toBe(9);
+    expect(service.snapshot().percussion_custom_pattern?.is_compound).toBe(true);
+
+    // Restore 16th Notes (12 Steps) and save custom 3/4 loop
+    const opt34Sixteenth = Array.from(gridSelect.options).find((o) =>
+      o.textContent?.includes('16th Notes (12 Steps)'),
+    )!;
+    gridSelect.value = opt34Sixteenth.value;
+    gridSelect.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const titleInput = host.querySelector(
+      '[data-testid="loop-studio-title-input"]',
+    ) as HTMLInputElement;
+    titleInput.value = 'Sunday Waltz 3/4';
+    titleInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    (host.querySelector('[data-testid="loop-studio-save-btn"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await fixture.whenStable();
+
+    // Test 6/8, 12/8, 7/8, and 5/4 grid options & active steps_per_bar
+    for (const [ts, expectedLabels, expectedSpb, expectedCompound] of [
+      ['6/8', ['8th Notes (6 Steps)', '16th Notes (12 Steps)'], 12, true],
+      ['12/8', ['8th Notes (12 Steps)', '16th Notes (24 Steps)'], 24, true],
+      ['7/8', ['8th Notes (7 Steps)', '16th Notes (14 Steps)'], 14, false],
+      ['5/4', ['8th Notes (10 Steps)', '16th Notes (20 Steps)', 'Triplets (15 Steps)'], 20, false],
+    ] as [string, string[], number, boolean][]) {
+      timeSigSelect.value = ts;
+      timeSigSelect.dispatchEvent(new Event('change'));
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(Array.from(gridSelect.options).map((o) => o.textContent?.trim())).toEqual(expectedLabels);
+      expect(service.snapshot().percussion_custom_pattern?.steps_per_bar).toBe(expectedSpb);
+      expect(service.snapshot().percussion_custom_pattern?.is_compound).toBe(expectedCompound);
+    }
+
+    // Save 5/4 session -> verifies time_signature persists and displays in Setlist Studio Loop Library
+    titleInput.value = 'Five Four Groove';
+    titleInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    (host.querySelector('[data-testid="loop-save-session-btn"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await fixture.whenStable();
+
+    expect(service.drumLoopSessions().find((s) => s.name === 'Five Four Groove')?.time_signature).toEqual([
+      5, 4,
+    ]);
+    expect(
+      service.percussionLoops().find((l) => l.name === 'Sunday Waltz 3/4')?.time_signature,
+    ).toEqual([3, 4]);
+
+    // Switch to Setlist Studio Loop Library and confirm both 3/4 and 5/4 badges render cleanly
+    app.setWorkspaceMode('studio');
+    await fixture.whenStable();
+    fixture.detectChanges();
+    (host.querySelector('[data-testid="studio-tab-loops"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    const libraryText =
+      (host.querySelector('[data-testid="studio-loop-library-panel"]') as HTMLElement)?.textContent ??
+      '';
+    expect(libraryText).toContain('Sunday Waltz 3/4');
+    expect(libraryText).toContain('Five Four Groove');
+    expect(libraryText).toContain('5/4');
+
+    // Also verify Add Loop Song in 7/8 + "Add & Create New Loop ->" opens Loop Studio directly in 7/8
+    (host.querySelector('[data-testid="studio-add-loop-song-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const standaloneTitle = host.querySelector(
+      '[data-testid="studio-standalone-title-input"]',
+    ) as HTMLInputElement;
+    standaloneTitle.value = 'Seven Eight Praise';
+    standaloneTitle.dispatchEvent(new Event('input'));
+    const standaloneTs = host.querySelector(
+      '[data-testid="studio-standalone-timesig-select"]',
+    ) as HTMLSelectElement;
+    standaloneTs.value = '7/8';
+    standaloneTs.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+
+    (host.querySelector('[data-testid="studio-add-and-create-loop-btn"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(app.workspaceMode()).toBe('loops');
+    const roundTripTimeSig = host.querySelector(
+      '[data-testid="loop-studio-time-sig-select"]',
+    ) as HTMLSelectElement;
+    expect(roundTripTimeSig.value).toBe('7/8');
+    expect(service.snapshot().percussion_custom_pattern?.steps_per_bar).toBe(14);
+  });
+
+  it('creates an empty Sunday Service starter setlist with all 6 sections and populates songs in chronological section order', async () => {
+    const service = TestBed.inject(PsalmStageService);
+    const fixture = TestBed.createComponent(SetlistStudioComponent);
+    const studio = fixture.componentInstance;
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+
+    // 1) Open "+ New Setlist" drawer -> "Sunday Service" starter is selected by default
+    (host.querySelector('[data-testid="studio-new-setlist-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    const sundayRadio = host.querySelector(
+      '[data-testid="studio-starter-sunday-radio"]',
+    ) as HTMLInputElement;
+    expect(sundayRadio.checked).toBe(true);
+
+    const nameInput = host.querySelector(
+      '[data-testid="studio-new-setlist-name"]',
+    ) as HTMLInputElement;
+    nameInput.value = 'Sunday 9am Service';
+    nameInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    (host.querySelector('[data-testid="studio-new-setlist-confirm-btn"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(service.snapshot().setlist_name).toBe('Sunday 9am Service');
+    expect(service.snapshot().setlist_items.length).toBe(0);
+    expect(service.snapshot().setlist_sections.map((s) => s.kind)).toEqual([
+      'Praise',
+      'Worship',
+      'Sermonic',
+      'Sermon',
+      'Ministry',
+      'Offering',
+    ]);
+
+    // All 6 empty section buckets render immediately and "Praise" is targeted by default
+    for (const secId of ['sec-praise', 'sec-worship', 'sec-sermonic', 'sec-sermon', 'sec-ministry', 'sec-offering']) {
+      expect(host.querySelector(`[data-testid="studio-section-bucket-${secId}"]`)).toBeTruthy();
+    }
+    expect(host.textContent).toContain('+ Add to Praise');
+
+    // 2) Target Offering and add a Library song into Offering first
+    (host.querySelector('[data-testid="studio-target-section-sec-offering"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(host.textContent).toContain('+ Add to Offering');
+
+    const entries = service.libraryEntries();
+    await studio.addSongToSetlist(entries[0]);
+    fixture.detectChanges();
+    expect(service.snapshot().setlist_items[0].section_id).toBe('sec-offering');
+
+    // 3) Target Worship and add another Library song -> inserts BEFORE Offering
+    (host.querySelector('[data-testid="studio-target-section-sec-worship"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    await studio.addSongToSetlist(entries[1] ?? entries[0]);
+    fixture.detectChanges();
+    expect(service.snapshot().setlist_items.map((it) => it.section_id)).toEqual([
+      'sec-worship',
+      'sec-offering',
+    ]);
+
+    // 4) Add a Loop Song directly into Praise via "+ Loop / Pad" on the Praise bucket -> inserts at index 0
+    (host.querySelector('[data-testid="studio-section-add-loop-sec-praise"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const standaloneTitle = host.querySelector(
+      '[data-testid="studio-standalone-title-input"]',
+    ) as HTMLInputElement;
+    standaloneTitle.value = 'Opening High Praise';
+    standaloneTitle.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    (host.querySelector('[data-testid="studio-confirm-standalone-btn"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    // 5) Add a Pad Underscore into Sermon -> inserts between Worship and Offering
+    (host.querySelector('[data-testid="studio-section-add-loop-sec-sermon"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (host.querySelector('[data-testid="studio-confirm-standalone-btn"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(service.snapshot().setlist_items.map((it) => it.section_id)).toEqual([
+      'sec-praise',
+      'sec-worship',
+      'sec-sermon',
+      'sec-offering',
+    ]);
+    expect(service.snapshot().setlist_items[0].title).toBe('Opening High Praise');
+    expect(service.snapshot().setlist_items[0].slot_kind).toBe('PercussionGroove');
+    expect(service.snapshot().setlist_items[2].slot_kind).toBe('PadOnly');
+
+    // 6) Verify "Blank (No sections)" starter creates a completely unsectioned empty setlist,
+    // and the empty-state "+ Sunday Starter (6 Sections)" button restores all 6 sections in one click
+    (host.querySelector('[data-testid="studio-new-setlist-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (host.querySelector('[data-testid="studio-starter-blank-radio"]') as HTMLInputElement).click();
+    fixture.detectChanges();
+    (host.querySelector('[data-testid="studio-new-setlist-confirm-btn"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(service.snapshot().setlist_items.length).toBe(0);
+    expect(service.snapshot().setlist_sections.length).toBe(0);
+
+    const emptyStarterBtn = host.querySelector(
+      '[data-testid="studio-empty-sunday-starter-btn"]',
+    ) as HTMLButtonElement;
+    expect(emptyStarterBtn).toBeTruthy();
+    emptyStarterBtn.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(service.snapshot().setlist_sections.map((s) => s.kind)).toEqual([
+      'Praise',
+      'Worship',
+      'Sermonic',
+      'Sermon',
+      'Ministry',
+      'Offering',
+    ]);
+  });
+
+  it('creates a named blank loop from scratch and adds/swaps instruments directly inside Active Rack', async () => {
+    const service = TestBed.inject(PsalmStageService);
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const host = fixture.nativeElement as HTMLElement;
+    (host.querySelector('[data-testid="workspace-tab-loops"]') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    // 1) Open "+ New Loop" drawer and validate empty name rejection
+    (host.querySelector('[data-testid="loop-new-blank-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="loop-studio-new-loop-drawer"]')).toBeTruthy();
+
+    (host.querySelector('[data-testid="loop-new-confirm-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(host.querySelector('#loop-new-name-err')?.textContent).toContain('Enter a name');
+
+    // 2) Fill name, meter (6/8), BPM (108), and create blank loop from scratch
+    const nameInput = host.querySelector('[data-testid="loop-new-name-input"]') as HTMLInputElement;
+    nameInput.value = 'Sunday Highlife 6/8';
+    nameInput.dispatchEvent(new Event('input'));
+    const tsSelect = host.querySelector('[data-testid="loop-new-timesig-select"]') as HTMLSelectElement;
+    tsSelect.value = '6/8';
+    tsSelect.dispatchEvent(new Event('change'));
+    const bpmInput = host.querySelector('[data-testid="loop-new-bpm-input"]') as HTMLInputElement;
+    bpmInput.value = '108';
+    bpmInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    (host.querySelector('[data-testid="loop-new-confirm-btn"]') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(host.querySelector('[data-testid="loop-studio-new-loop-drawer"]')).toBeNull();
+    const created = service.snapshot().percussion_custom_pattern;
+    expect(created?.name).toBe('Sunday Highlife 6/8');
+    expect(created?.time_signature).toEqual([6, 8]);
+    expect(created?.steps_per_bar).toBe(12);
+    expect(created?.hits.length).toBe(0);
+
+    // 3) Add an instrument directly inside Active Rack via the categorized selector
+    const addSelect = host.querySelector(
+      '[data-testid="active-rack-add-select"]',
+    ) as HTMLSelectElement;
+    expect(addSelect).toBeTruthy();
+    addSelect.value = 'Gangan';
+    addSelect.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="loop-rack-row-Gangan"]')).toBeTruthy();
+
+    // 4) Paint a step on Kick, then swap Kick -> SubBoom inline in Active Rack (remapping its hit)
+    (host.querySelector('[data-testid="loop-pad-Kick-0"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(
+      service.snapshot().percussion_custom_pattern?.hits.some(
+        (h) => h.instrument === 'Kick' && h.step === 0,
+      ),
+    ).toBe(true);
+
+    const swapKick = host.querySelector(
+      '[data-testid="loop-rack-swap-Kick"]',
+    ) as HTMLSelectElement;
+    expect(swapKick).toBeTruthy();
+    swapKick.value = 'SubBoom';
+    swapKick.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(host.querySelector('[data-testid="loop-rack-row-SubBoom"]')).toBeTruthy();
+    expect(host.querySelector('[data-testid="loop-rack-row-Kick"]')).toBeNull();
+    expect(
+      service.snapshot().percussion_custom_pattern?.hits.some(
+        (h) => h.instrument === 'SubBoom' && h.step === 0,
+      ),
+    ).toBe(true);
+
+    // 5) Save named loop so it is immediately available to attach to any song in Setlist Studio
+    (host.querySelector('[data-testid="loop-studio-save-btn"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await fixture.whenStable();
+
+    const savedLoop = service.percussionLoops().find((l) => l.name === 'Sunday Highlife 6/8');
+    expect(savedLoop).toBeTruthy();
+    expect(savedLoop?.time_signature).toEqual([6, 8]);
+    expect(savedLoop?.hits.some((h) => h.instrument === 'SubBoom' && h.step === 0)).toBe(true);
   });
 });

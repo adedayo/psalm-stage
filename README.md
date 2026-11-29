@@ -77,7 +77,7 @@ For detailed packaging architecture, automated CI/CD release builds, and enterpr
 | :---: | :---: |
 | <img src="docs/assets/screenshots/midi-assign-mode.png" alt="MIDI Assign Mode with Rotary Dials" width="410" /> | <img src="docs/assets/screenshots/tonic-pad-studio.png" alt="Tonic Pad Studio" width="410" /> |
 | <img src="docs/assets/screenshots/setlist-studio.png" alt="Setlist Studio" width="410" /> | <img src="docs/assets/screenshots/loop-studio.png" alt="Loop Studio" width="410" /> |
-| <img src="docs/assets/screenshots/import-workbench.png" alt="Import Workbench & IEM Cues" width="410" /> | |
+| <img src="docs/assets/screenshots/import-workbench.png" alt="Import Workbench & IEM Cues" width="410" /> | <img src="docs/assets/screenshots/drum-loop-session.png" alt="Drum Loop Session with Quiet, Groove, Build, and Full Sections" width="410" /> |
 
 ### Core Architectural Invariants:
 * **Zero-Latency Native Streaming**: When playing at native tempo and key (0 semitones shift), the audio engine completely bypasses STFT phase-vocoder spectral processing. Audio streams bit-perfect from memory with zero latency and zero transient smearing.
@@ -93,6 +93,7 @@ For detailed packaging architecture, automated CI/CD release builds, and enterpr
 * **Dynamic Time Stretching & Transposition**: Real-time tempo adjustment (BPM) and harmonic transposition ($\pm 12$ semitones) via Signalsmith Stretch.
 * **Intelligent Pitch-Preserving Stems**: Stems marked `"pitched": false` (drums, percussion, clicks, verbal guide cues) remain unshifted when transposing song keys, preventing snare distortion or unnatural vocal artifacts.
 * **Quantized Section Navigation**: Jump to any section (Intro, Verse, Chorus, Bridge, Outro) quantized to the **Next Bar** downbeat or **End of Section**.
+* **Drum Loop Sessions (`Quiet` / `Groove` / `Build` / `Full`)**: Run standalone percussion/drum loop sessions that repeat continuously until stopped, with **Instant** (phase-locked, zero metronome break) or **Next Bar** section switching, optional Beat-1 transition cymbal accent, inline section customization, and direct MIDI Learn on every pad.
 * **Seamless Infinite Looping**: Toggle infinite loop (`L` or MIDI footswitch) on any active section with equal-power crossfade boundaries to extend ministry or prayer times indefinitely.
 * **Universal 2-Output Split L/R & Multi-Bus Matrix**:
   * **Split L/R Mode**: Left = FOH Music Stems, Right = IEM Click + Guide Cues. Works with any standard 2-channel USB audio interface (Focusrite Scarlett, Behringer U-Phoria, PreSonus AudioBox, MOTU M2/M4, Universal Audio Volt, Zoom, SSL, etc.).

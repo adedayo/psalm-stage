@@ -94,8 +94,10 @@ export type PercussionMode = 'Off' | 'Layer' | 'PercussionOnly';
 export type PercussionStyle =
   | 'Worship44'
   | 'Worship68'
+  | 'WorshipBuildBallad'
   | 'Afrobeat'
   | 'HighlifePraise'
+  | 'AlujoPraise'
   | 'Woro'
   | 'Makossa'
   | 'Amapiano'
@@ -103,20 +105,38 @@ export type PercussionStyle =
   | 'GospelPraise'
   | 'AcousticCajon'
   | 'LatinCaribbean'
+  | 'IslandCalypso'
   | 'ReggaeSoca';
 
 export type GrooveIntensity = 'Low' | 'Medium' | 'High';
+
+export type InstrumentCategory =
+  | 'AcousticKit'
+  | 'AfricanWorld'
+  | 'GrooveEnsemble'
+  | 'MelodicWorld';
 
 export type PercussionInstrument =
   | 'Kick'
   | 'Snare'
   | 'HiHat'
+  | 'Toms'
+  | 'Cymbals'
+  | 'SubBoom'
+  | 'Gangan'
+  | 'Djembe'
+  | 'Sekere'
+  | 'Bata'
+  | 'Omele'
   | 'HandDrums'
+  | 'Bell'
+  | 'Claps'
   | 'Tambourine'
   | 'Shaker'
-  | 'Claps'
   | 'Clave'
-  | 'Bell';
+  | 'SteelDrum'
+  | 'Timbales'
+  | 'Maracas';
 
 export type HitVariant = 'Standard' | 'Accent' | 'Soft' | 'Special';
 
@@ -135,10 +155,16 @@ export interface CustomPercussionPattern {
   bars_in_cycle: number;
   swing: number;
   is_compound: boolean;
+  time_signature?: [number, number] | null;
   hits: CustomPatternHit[];
 }
 
-export type StudioKitProfile = 'StudioPraise' | 'MakossaLive' | 'AcousticCajon';
+export type StudioKitProfile =
+  | 'StudioPraise'
+  | 'MakossaLive'
+  | 'LagosAfricanLive'
+  | 'AcousticCajon'
+  | 'IslandPraise';
 
 export interface PercussionKitInfo {
   id: string;
@@ -175,6 +201,78 @@ export interface PercussionChannelConfig {
   enabled: boolean;
   gain: number;
   pan: number;
+  tune_semitones?: number;
+  follow_song_key?: boolean;
+  sample_path?: string | null;
+}
+
+export interface DrumLoopSessionPreset {
+  id: string;
+  name: string;
+  style: PercussionStyle;
+  bpm: number;
+  time_signature: [number, number];
+  active_instruments: PercussionInstrument[];
+  kit_dir?: string | null;
+  kit_name?: string | null;
+  room_mix: number;
+  loop_switch_timing: LoopSwitchTiming;
+  loop_transition_accent: boolean;
+  channels: PercussionChannelConfig[];
+  sections: LoopSectionDef[];
+}
+
+export type LoopSwitchTiming = 'Instant' | 'NextBar';
+
+export interface LoopSectionDef {
+  id: string;
+  name: string;
+  color?: string | null;
+  intensity: GrooveIntensity;
+  gain_scale: number;
+  muted_instruments?: PercussionInstrument[];
+  custom_pattern?: CustomPercussionPattern | null;
+}
+
+export function defaultLoopSections(): LoopSectionDef[] {
+  return [
+    {
+      id: 'quiet',
+      name: 'Quiet',
+      color: 'cyan',
+      intensity: 'Low',
+      gain_scale: 0.78,
+      muted_instruments: [],
+      custom_pattern: null,
+    },
+    {
+      id: 'groove',
+      name: 'Groove',
+      color: 'emerald',
+      intensity: 'Medium',
+      gain_scale: 0.9,
+      muted_instruments: [],
+      custom_pattern: null,
+    },
+    {
+      id: 'build',
+      name: 'Build',
+      color: 'amber',
+      intensity: 'High',
+      gain_scale: 0.95,
+      muted_instruments: ['Bell'],
+      custom_pattern: null,
+    },
+    {
+      id: 'full',
+      name: 'Full',
+      color: 'rose',
+      intensity: 'High',
+      gain_scale: 1.05,
+      muted_instruments: [],
+      custom_pattern: null,
+    },
+  ];
 }
 
 export interface PercussionLockConfig {
@@ -189,6 +287,12 @@ export interface PercussionLockConfig {
   kit_dir?: string | null;
   custom_pattern?: CustomPercussionPattern | null;
   channels: PercussionChannelConfig[];
+  loop_sections?: LoopSectionDef[];
+  active_loop_section_id?: string | null;
+  loop_switch_timing?: LoopSwitchTiming;
+  loop_transition_accent?: boolean;
+  loop_session_id?: string | null;
+  loop_session_name?: string | null;
 }
 
 export interface ServiceSectionPreset {
@@ -216,8 +320,10 @@ export interface PercussionStyleOption {
 export const PERCUSSION_STYLE_OPTIONS: PercussionStyleOption[] = [
   { value: 'Worship44', label: 'Worship 4/4', group: 'Worship' },
   { value: 'Worship68', label: 'Worship 6/8', group: 'Worship' },
+  { value: 'WorshipBuildBallad', label: 'Worship Build Ballad (Toms + Ride)', group: 'Worship' },
   { value: 'Afrobeat', label: 'Afrobeat', group: 'African' },
   { value: 'HighlifePraise', label: 'African Highlife / Praise', group: 'African' },
+  { value: 'AlujoPraise', label: 'Alujo Praise (Gangan + Sekere + Djembe)', group: 'African' },
   { value: 'Woro', label: 'Woro / Nigerian 12/8', group: 'African' },
   { value: 'Makossa', label: 'Makossa / Soukous', group: 'African' },
   { value: 'Amapiano', label: 'Amapiano', group: 'African' },
@@ -225,27 +331,220 @@ export const PERCUSSION_STYLE_OPTIONS: PercussionStyleOption[] = [
   { value: 'GospelPraise', label: 'Gospel Praise / Shout', group: 'Funk & Gospel' },
   { value: 'AcousticCajon', label: 'Acoustic Cajon / Shaker', group: 'Acoustic & Island' },
   { value: 'LatinCaribbean', label: 'Latin / Caribbean Clave', group: 'Acoustic & Island' },
+  { value: 'IslandCalypso', label: 'Island Calypso (Key-Synced Steel Drum)', group: 'Acoustic & Island' },
   { value: 'ReggaeSoca', label: 'Reggae / Soca', group: 'Acoustic & Island' },
+];
+
+export interface InstrumentCategoryInfo {
+  id: InstrumentCategory;
+  label: string;
+  accent: string;
+}
+
+export const INSTRUMENT_CATEGORIES: InstrumentCategoryInfo[] = [
+  { id: 'AcousticKit', label: 'Acoustic Drum Kit', accent: 'amber' },
+  { id: 'AfricanWorld', label: 'African & Traditional', accent: 'emerald' },
+  { id: 'GrooveEnsemble', label: 'Groove & Ensemble', accent: 'cyan' },
+  { id: 'MelodicWorld', label: 'Melodic & World', accent: 'violet' },
 ];
 
 export interface PercussionInstrumentMeta {
   instrument: PercussionInstrument;
   label: string;
   shortLabel: string;
+  category: InstrumentCategory;
+  description: string;
   defaultGain: number;
   defaultPan: number;
+  defaultFollowSongKey?: boolean;
 }
 
 export const PERCUSSION_INSTRUMENT_META: PercussionInstrumentMeta[] = [
-  { instrument: 'Kick', label: 'Kick / Log Drum', shortLabel: 'Kick', defaultGain: 0.9, defaultPan: 0.0 },
-  { instrument: 'Snare', label: 'Snare / Rimshot', shortLabel: 'Snare', defaultGain: 0.8, defaultPan: -0.05 },
-  { instrument: 'HiHat', label: 'Hi-Hat', shortLabel: 'Hat', defaultGain: 0.65, defaultPan: 0.25 },
-  { instrument: 'HandDrums', label: 'Talking Drum / Conga / Cajon', shortLabel: 'Drums', defaultGain: 0.85, defaultPan: -0.2 },
-  { instrument: 'Tambourine', label: 'Tambourine', shortLabel: 'Tamb', defaultGain: 0.75, defaultPan: -0.35 },
-  { instrument: 'Shaker', label: 'Shaker / Shekere', shortLabel: 'Shaker', defaultGain: 0.72, defaultPan: 0.35 },
-  { instrument: 'Claps', label: 'Claps', shortLabel: 'Claps', defaultGain: 0.78, defaultPan: 0.12 },
-  { instrument: 'Clave', label: 'Clave / Woodblock', shortLabel: 'Clave', defaultGain: 0.7, defaultPan: -0.15 },
-  { instrument: 'Bell', label: 'Agogo / Cowbell', shortLabel: 'Bell', defaultGain: 0.68, defaultPan: 0.28 },
+  // Acoustic Drum Kit (6)
+  {
+    instrument: 'Kick',
+    label: 'Kick Drum',
+    shortLabel: 'Kick',
+    category: 'AcousticKit',
+    description: 'Punchy acoustic / praise bass drum',
+    defaultGain: 0.92,
+    defaultPan: 0.0,
+  },
+  {
+    instrument: 'Snare',
+    label: 'Snare / Rimshot',
+    shortLabel: 'Snare',
+    category: 'AcousticKit',
+    description: 'Acoustic snare, cross-stick rimshot (Soft), ghost',
+    defaultGain: 0.85,
+    defaultPan: -0.05,
+  },
+  {
+    instrument: 'HiHat',
+    label: 'Hi-Hat',
+    shortLabel: 'Hat',
+    category: 'AcousticKit',
+    description: 'Closed, open (Accent), and chick hi-hat',
+    defaultGain: 0.65,
+    defaultPan: -0.28,
+  },
+  {
+    instrument: 'Toms',
+    label: 'Acoustic Toms',
+    shortLabel: 'Toms',
+    category: 'AcousticKit',
+    description: 'High (Accent), Mid (Std), Floor (Soft), Flam (Spec)',
+    defaultGain: 0.86,
+    defaultPan: 0.16,
+  },
+  {
+    instrument: 'Cymbals',
+    label: 'Ride & Crash Cymbals',
+    shortLabel: 'Cymbals',
+    category: 'AcousticKit',
+    description: 'Ride ping (Std), Crash swell (Accent), Bell (Soft)',
+    defaultGain: 0.68,
+    defaultPan: -0.22,
+  },
+  {
+    instrument: 'SubBoom',
+    label: 'Sub Drop / 808 Boom',
+    shortLabel: 'Sub',
+    category: 'AcousticKit',
+    description: 'Deep chorus downbeat sub drop',
+    defaultGain: 0.88,
+    defaultPan: 0.0,
+  },
+  // African & Traditional Percussion (7)
+  {
+    instrument: 'Gangan',
+    label: 'Gangan (Talking Drum)',
+    shortLabel: 'Gangan',
+    category: 'AfricanWorld',
+    description: 'Yoruba hourglass squeeze glides (Up / High / Open / Speech)',
+    defaultGain: 0.9,
+    defaultPan: -0.18,
+  },
+  {
+    instrument: 'Djembe',
+    label: 'Djembe',
+    shortLabel: 'Djembe',
+    category: 'AfricanWorld',
+    description: 'Open tone (Std), crisp slap (Accent), deep bass (Soft)',
+    defaultGain: 0.86,
+    defaultPan: 0.24,
+  },
+  {
+    instrument: 'Sekere',
+    label: 'Sekere (Beaded Gourd)',
+    shortLabel: 'Sekere',
+    category: 'AfricanWorld',
+    description: 'Calabash gourd thump + coarse beaded net cascade',
+    defaultGain: 0.78,
+    defaultPan: 0.34,
+  },
+  {
+    instrument: 'Bata',
+    label: 'Bata Drum',
+    shortLabel: 'Bata',
+    category: 'AfricanWorld',
+    description: 'Double-headed Yoruba Bata high pop & warm low head',
+    defaultGain: 0.82,
+    defaultPan: -0.3,
+  },
+  {
+    instrument: 'Omele',
+    label: 'Omele (Yoruba Chatter)',
+    shortLabel: 'Omele',
+    category: 'AfricanWorld',
+    description: 'High-pitched interlocking rhythmic accompaniment drum',
+    defaultGain: 0.78,
+    defaultPan: 0.3,
+  },
+  {
+    instrument: 'HandDrums',
+    label: 'Congas / Cajon / Log',
+    shortLabel: 'Congas',
+    category: 'AfricanWorld',
+    description: 'Conga tumbao, acoustic cajon & Amapiano log drum',
+    defaultGain: 0.85,
+    defaultPan: 0.22,
+  },
+  {
+    instrument: 'Bell',
+    label: 'Agogo / Cowbell',
+    shortLabel: 'Agogo',
+    category: 'AfricanWorld',
+    description: 'African double agogo (High/Low) & cowbell timeline',
+    defaultGain: 0.68,
+    defaultPan: -0.18,
+  },
+  // Groove, Shakers & Ensemble (4)
+  {
+    instrument: 'Claps',
+    label: 'Rich Ensemble Claps',
+    shortLabel: 'Claps',
+    category: 'GrooveEnsemble',
+    description: '10-layer stereo human handclap choir & congregation',
+    defaultGain: 0.82,
+    defaultPan: 0.14,
+  },
+  {
+    instrument: 'Tambourine',
+    label: 'Tambourine',
+    shortLabel: 'Tamb',
+    category: 'GrooveEnsemble',
+    description: 'Multi-zill acoustic tambourine strike & jingle',
+    defaultGain: 0.72,
+    defaultPan: 0.36,
+  },
+  {
+    instrument: 'Shaker',
+    label: 'Studio Shaker',
+    shortLabel: 'Shaker',
+    category: 'GrooveEnsemble',
+    description: 'Fine studio egg & cabasa shaker groove',
+    defaultGain: 0.75,
+    defaultPan: -0.34,
+  },
+  {
+    instrument: 'Clave',
+    label: 'Clave / Woodblock',
+    shortLabel: 'Clave',
+    category: 'GrooveEnsemble',
+    description: 'Hardwood claves & rhythm sticks',
+    defaultGain: 0.78,
+    defaultPan: 0.28,
+  },
+  // Melodic & World Percussion (3)
+  {
+    instrument: 'SteelDrum',
+    label: 'Steel Drum (Key-Synced)',
+    shortLabel: 'Steel',
+    category: 'MelodicWorld',
+    description: 'Key-locked Caribbean steelpan (Root / 5th / Oct / 3rd)',
+    defaultGain: 0.76,
+    defaultPan: 0.12,
+    defaultFollowSongKey: true,
+  },
+  {
+    instrument: 'Timbales',
+    label: 'Timbales',
+    shortLabel: 'Timbale',
+    category: 'MelodicWorld',
+    description: 'High/Low shells, rimshot (Accent) & cascara (Special)',
+    defaultGain: 0.8,
+    defaultPan: -0.24,
+  },
+  {
+    instrument: 'Maracas',
+    label: 'Maracas',
+    shortLabel: 'Maracas',
+    category: 'MelodicWorld',
+    description: 'Crisp stereo dual-gourd maracas',
+    defaultGain: 0.7,
+    defaultPan: 0.38,
+  },
 ];
 
 export function defaultPercussionChannels(): PercussionChannelConfig[] {
@@ -254,6 +553,9 @@ export function defaultPercussionChannels(): PercussionChannelConfig[] {
     enabled: true,
     gain: m.defaultGain,
     pan: m.defaultPan,
+    tune_semitones: 0,
+    follow_song_key: Boolean(m.defaultFollowSongKey),
+    sample_path: null,
   }));
 }
 
@@ -486,7 +788,14 @@ export interface EngineSnapshot {
   percussion_current_step: number | null;
   percussion_audition_playing: boolean;
   percussion_audition_bpm: number;
+  percussion_audition_bpb?: number;
   percussion_channels: PercussionChannelConfig[];
+  active_slot_kind: SetlistSlotKind;
+  loop_sections: LoopSectionDef[];
+  active_loop_section_id: string | null;
+  armed_loop_section_id: string | null;
+  loop_switch_timing: LoopSwitchTiming;
+  loop_transition_accent: boolean;
   routing_mode: OutputRoutingMode;
   device_name: string;
   device_sample_rate: number;
@@ -545,7 +854,11 @@ export type MidiTarget =
   | { type: 'TogglePercussionMode' }
   | { type: 'PercussionGain' }
   | { type: 'PercussionIntensityUp' }
-  | { type: 'PercussionIntensityDown' };
+  | { type: 'PercussionIntensityDown' }
+  | { type: 'LoopSectionBySlot'; value: number }
+  | { type: 'LoopSectionByName'; value: string }
+  | { type: 'NextLoopSection' }
+  | { type: 'PrevLoopSection' };
 
 export interface MidiBinding {
   id: string;
@@ -573,6 +886,7 @@ export interface SetlistBatchPatch {
   percussion_style?: PercussionStyle;
   percussion_intensity?: GrooveIntensity;
   percussion_custom_pattern?: CustomPercussionPattern | null;
+  percussion_drum_session?: DrumLoopSessionPreset | null;
 }
 
 export interface RawMidiEvent {
@@ -649,6 +963,9 @@ export type EngineCommand =
       type: 'UpdateSetlistSlotConfig';
       payload: {
         slot: number;
+        title?: string | null;
+        original_key?: string | null;
+        time_signature?: [number, number] | null;
         key_shift_semitones?: number | null;
         bpm_override?: number | null | undefined;
         transition_mode?: TransitionMode | null;
@@ -676,6 +993,27 @@ export type EngineCommand =
         time_signature: [number, number];
         section_id?: string | null;
         insert_at?: number | null;
+        percussion_style?: PercussionStyle | null;
+        starting_loop_section_id?: string | null;
+        ambient_pad_enabled?: boolean | null;
+        percussion_lock?: PercussionLockConfig | null;
+      };
+    }
+  | { type: 'SelectLoopSectionById'; payload: string }
+  | { type: 'SelectLoopSectionBySlot'; payload: number }
+  | { type: 'SelectLoopSectionByName'; payload: string }
+  | { type: 'NextLoopSection' }
+  | { type: 'PrevLoopSection' }
+  | { type: 'SetLoopSwitchTiming'; payload: LoopSwitchTiming }
+  | { type: 'SetLoopTransitionAccent'; payload: boolean }
+  | { type: 'SetLoopSections'; payload: LoopSectionDef[] }
+  | { type: 'SetLoopSessionActive'; payload: boolean }
+  | { type: 'ApplyDrumLoopSession'; payload: DrumLoopSessionPreset }
+  | {
+      type: 'LoadPercussionInstrumentSample';
+      payload: {
+        instrument: PercussionInstrument;
+        path: string | null;
       };
     }
   | { type: 'SetPercussionMode'; payload: PercussionMode }
@@ -702,6 +1040,8 @@ export type EngineCommand =
         enabled?: boolean | null;
         gain?: number | null;
         pan?: number | null;
+        tune_semitones?: number | null;
+        follow_song_key?: boolean | null;
       };
     }
   | { type: 'ResetPercussionMix' }

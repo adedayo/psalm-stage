@@ -1,26 +1,37 @@
-import { CdkDrag, CdkDragDrop, CdkDragHandle, CdkDropList } from '@angular/cdk/drag-drop';
+import {
+  CdkDrag,
+  CdkDragDrop,
+  CdkDragHandle,
+  CdkDropList,
+  CdkDropListGroup,
+} from '@angular/cdk/drag-drop';
 import { DecimalPipe } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   EventEmitter,
   Output,
   computed,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { HlmBadgeImports } from '@spartan-ng/helm/badge';
 import { HlmButtonImports } from '@spartan-ng/helm/button';
 import { HlmCardImports } from '@spartan-ng/helm/card';
 import {
+  defaultLoopSections,
   defaultPercussionChannels,
   PERCUSSION_STYLE_OPTIONS,
   SERVICE_SECTION_PRESETS,
   type ClickMode,
-  type GrooveIntensity,
+  type CustomPercussionPattern,
+  type DrumLoopSessionPreset,
   type LibraryEntryStatus,
   type LibrarySongEntry,
+  type LoopSectionDef,
   type PercussionLockConfig,
   type PercussionMode,
   type PercussionStyle,
@@ -33,13 +44,32 @@ import {
   type TransitionMode,
 } from '../../models/engine.models';
 import {
+  LOOP_TIME_SIGNATURE_OPTIONS,
+  cloneCustomPattern,
+  formatTimeSignature,
+  parseTimeSignature,
+  resolvePatternTimeSignature,
+} from '../../models/loop-pattern.helpers';
+import {
+  SUNDAY_SERVICE_SECTION_KINDS,
   buildNewSection,
+  buildPercussionLockFromCustomLoop,
+  buildPercussionLockFromSession,
+  buildPercussionLockFromStyle,
+  buildSetlistBuckets,
+  buildSundayServiceSections,
+  computeCrossBucketMove,
+  computeSectionInsertSlot,
+  describeAttachedLoop,
   parseBatchBpmInput,
   parseBatchCrossfadeInput,
   resolveBatchGroovePatch,
   resolveBatchTargetSlots,
+  resolveLoopSelectionValue,
   serializeSetlistManifest,
   toggleMultiSelectSlot,
+  type SetlistBucket,
+  type SetlistStarterTemplate,
 } from '../../models/setlist.helpers';
 import {
   CHROMATIC_KEYS,
@@ -113,6 +143,7 @@ export function computeHarmonicTransition(
   imports: [
     DecimalPipe,
     FormsModule,
+    CdkDropListGroup,
     CdkDropList,
     CdkDrag,
     CdkDragHandle,
@@ -130,9 +161,20 @@ export class SetlistStudioComponent {
   protected readonly songKeyOptions = SONG_KEY_OPTIONS;
 
   @Output() readonly openInWorkbench = new EventEmitter<string>();
+  @Output() readonly openInLoopStudio = new EventEmitter<number | null>();
   @Output() readonly goLive = new EventEmitter<void>();
   @Output() readonly newInWorkbench = new EventEmitter<void>();
 
+  private readonly songsTabBtn = viewChild<ElementRef<HTMLButtonElement>>('songsTabBtn');
+  private readonly loopsTabBtn = viewChild<ElementRef<HTMLButtonElement>>('loopsTabBtn');
+  private readonly standaloneTitleInput =
+    viewChild<ElementRef<HTMLInputElement>>('standaloneTitleInput');
+  private readonly standaloneBpmInput =
+    viewChild<ElementRef<HTMLInputElement>>('standaloneBpmInput');
+
+  readonly leftPaneTab = signal<'songs' | 'loops'>('songs');
+  readonly loopSearchQuery = signal('');
+  readonly loopLibraryFilter = signal<'all' | 'saved' | 'builtin'>('all');
   readonly searchQuery = signal('');
   readonly statusFilter = signal<'All' | LibraryEntryStatus>('All');
   readonly keyFilter = signal<string>('All');
@@ -145,19 +187,34 @@ export class SetlistStudioComponent {
   readonly selectedStudioSlot = signal<number | null>(null);
   readonly sectionPresetOptions = SERVICE_SECTION_PRESETS;
   readonly percussionStyleOptions = PERCUSSION_STYLE_OPTIONS;
+  readonly timeSignatureOptions = LOOP_TIME_SIGNATURE_OPTIONS;
   readonly newSectionKind = signal<ServiceSectionKind>('Praise');
   readonly newSectionName = signal<string>('');
   readonly addStandaloneOpen = signal<boolean>(false);
   readonly newSetlistOpen = signal<boolean>(false);
   readonly newSetlistName = signal<string>('');
+  readonly newSetlistStarter = signal<SetlistStarterTemplate>('sunday-service');
   readonly newSetlistSaveCurrent = signal<boolean>(true);
   readonly newSetlistBusy = signal<boolean>(false);
-  readonly newStandaloneKind = signal<SetlistSlotKind>('PadOnly');
-  readonly newStandaloneTitle = signal<string>('Sermon Underscore');
-  readonly newStandaloneKey = signal<string>('D');
-  readonly newStandaloneBpm = signal<number>(72);
+  readonly activeTargetSectionId = signal<string | null>(null);
+  readonly emptyDropBucket: SetlistBucket = { id: '__empty__', section: null, items: [] };
+  readonly newStandaloneKind = signal<SetlistSlotKind>('PercussionGroove');
+  readonly newStandaloneTitle = signal<string>('');
+  readonly newStandaloneKey = signal<string>('G');
+  readonly newStandaloneBpm = signal<string>('120');
   readonly newStandaloneTimeSig = signal<string>('4/4');
   readonly newStandaloneSectionId = signal<string>('');
+  readonly newStandaloneStyle = signal<PercussionStyle>('Worship44');
+  readonly newStandaloneLoopSource = signal<string>('style:Worship44');
+  readonly newStandaloneStartSection = signal<string>('quiet');
+  readonly newStandaloneAmbientPad = signal<boolean>(false);
+  readonly standaloneBpmTouched = signal<boolean>(false);
+  readonly standaloneTitleTouched = signal<boolean>(false);
+  readonly standaloneSubmitAttempted = signal<boolean>(false);
+  readonly standaloneTitleError = signal<string | null>(null);
+  readonly standaloneBpmError = signal<string | null>(null);
+  readonly editingTitleSlot = signal<number | null>(null);
+  readonly editingTitleDraft = signal<string>('');
   readonly selectedStudioSlots = signal<number[]>([]);
   readonly selectionAnchorSlot = signal<number | null>(null);
   readonly batchTargetKey = signal<string>('');
@@ -168,6 +225,81 @@ export class SetlistStudioComponent {
   readonly batchSectionId = signal<string>('');
   readonly batchPercussionMode = signal<string>('');
   readonly batchPercussionStyle = signal<string>('');
+
+  readonly totalLoopLibraryCount = computed(
+    () =>
+      this.stage.drumLoopSessions().length +
+      this.stage.percussionLoops().length +
+      this.percussionStyleOptions.length,
+  );
+
+  readonly studioBuckets = computed<SetlistBucket[]>(() =>
+    buildSetlistBuckets(this.snap().setlist_sections, this.snap().setlist_items),
+  );
+
+  readonly studioDropListIds = computed<string[]>(() => {
+    const buckets = this.studioBuckets();
+    return buckets.length === 0
+      ? ['studio-empty-drop']
+      : buckets.map((b) => `studio-bucket-${b.id}`);
+  });
+
+  readonly activeTargetSection = computed<SetlistSection | null>(() => {
+    const id = this.activeTargetSectionId();
+    if (!id) return null;
+    return this.snap().setlist_sections.find((s) => s.id === id) ?? null;
+  });
+
+  readonly hasMissingSundaySections = computed<boolean>(() => {
+    const existing = new Set(this.snap().setlist_sections.map((s) => s.kind));
+    return SUNDAY_SERVICE_SECTION_KINDS.some((k) => !existing.has(k));
+  });
+
+  readonly filteredDrumSessions = computed<DrumLoopSessionPreset[]>(() => {
+    if (this.loopLibraryFilter() === 'builtin') return [];
+    const q = this.loopSearchQuery().trim().toLowerCase();
+    return [...this.stage.drumLoopSessions()]
+      .filter((sess) => {
+        if (!q) return true;
+        const styleLabel =
+          this.percussionStyleOptions.find((o) => o.value === sess.style)?.label ?? sess.style;
+        return (
+          sess.name.toLowerCase().includes(q) ||
+          styleLabel.toLowerCase().includes(q) ||
+          sess.sections.some((sec) => sec.name.toLowerCase().includes(q))
+        );
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  });
+
+  readonly filteredCustomLoops = computed<CustomPercussionPattern[]>(() => {
+    if (this.loopLibraryFilter() === 'builtin') return [];
+    const q = this.loopSearchQuery().trim().toLowerCase();
+    return [...this.stage.percussionLoops()]
+      .filter((lp) => !q || lp.name.toLowerCase().includes(q))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  });
+
+  readonly filteredBuiltInStyles = computed(() => {
+    if (this.loopLibraryFilter() === 'saved') return [];
+    const q = this.loopSearchQuery().trim().toLowerCase();
+    return this.percussionStyleOptions.filter(
+      (opt) =>
+        !q || opt.label.toLowerCase().includes(q) || opt.group.toLowerCase().includes(q),
+    );
+  });
+
+  readonly standaloneStartSectionOptions = computed<LoopSectionDef[]>(() => {
+    const src = this.newStandaloneLoopSource();
+    if (src.startsWith('session:')) {
+      const id = src.slice('session:'.length);
+      const sess = this.stage.drumLoopSessions().find((s) => s.id === id);
+      if (sess && sess.sections.length > 0) {
+        return sess.sections;
+      }
+    }
+    return defaultLoopSections();
+  });
 
   readonly filteredLibrary = computed(() => {
     const q = this.searchQuery().trim().toLowerCase();
@@ -216,12 +348,35 @@ export class SetlistStudioComponent {
   readonly selectedSlotLibraryEntry = computed(() => {
     const detail = this.selectedSlotDetail();
     if (!detail) return null;
-    return (
-      this.stage
-        .libraryEntries()
-        .find((e) => e.dir === detail.song_dir || e.song_id === detail.song_id) ?? null
-    );
+    return this.libraryEntryForSlot(detail);
   });
+
+  selectLeftPaneTab(tab: 'songs' | 'loops', focusTab = false): void {
+    this.leftPaneTab.set(tab);
+    if (focusTab) {
+      queueMicrotask(() => {
+        const el =
+          tab === 'songs'
+            ? this.songsTabBtn()?.nativeElement
+            : this.loopsTabBtn()?.nativeElement;
+        el?.focus();
+      });
+    }
+  }
+
+  onLibraryTabKeydown(event: KeyboardEvent): void {
+    const key = event.key;
+    if (key === 'ArrowRight' || key === 'ArrowLeft' || key === 'Home' || key === 'End') {
+      event.preventDefault();
+      if (key === 'Home') {
+        this.selectLeftPaneTab('songs', true);
+      } else if (key === 'End') {
+        this.selectLeftPaneTab('loops', true);
+      } else {
+        this.selectLeftPaneTab(this.leftPaneTab() === 'songs' ? 'loops' : 'songs', true);
+      }
+    }
+  }
 
   formatDuration(seconds: number): string {
     if (!Number.isFinite(seconds) || seconds <= 0) return '0:00';
@@ -237,54 +392,147 @@ export class SetlistStudioComponent {
     return computeHarmonicTransition(items[index], items[index + 1]);
   }
 
-  async addSongToSetlist(entry: LibrarySongEntry, insertAt?: number): Promise<void> {
+  async addSongToSetlist(
+    entry: LibrarySongEntry,
+    insertAt?: number,
+    explicitSectionId?: string | null,
+  ): Promise<void> {
+    const targetSectionId =
+      explicitSectionId !== undefined
+        ? explicitSectionId
+        : (this.activeTargetSection()?.id ?? null);
+    const resolvedInsertAt =
+      insertAt !== undefined
+        ? insertAt
+        : targetSectionId
+          ? computeSectionInsertSlot(
+              this.snap().setlist_sections,
+              this.snap().setlist_items,
+              targetSectionId,
+            )
+          : null;
     await this.stage.sendCommand({
       type: 'AddSetlistSong',
-      payload: { dir: entry.dir, insert_at: insertAt ?? null },
+      payload: { dir: entry.dir, insert_at: resolvedInsertAt },
     });
     const newLen = this.snap().setlist_items.length;
-    this.selectedStudioSlot.set(insertAt ?? Math.max(0, newLen - 1));
+    const newSlot = resolvedInsertAt !== null ? resolvedInsertAt : Math.max(0, newLen - 1);
+    if (targetSectionId && newSlot < newLen) {
+      await this.stage.sendCommand({
+        type: 'UpdateSetlistSlotConfig',
+        payload: { slot: newSlot, section_id: targetSectionId },
+      });
+    }
+    this.selectedStudioSlot.set(newSlot);
   }
 
   async duplicateSlot(item: SetlistItemSnapshot): Promise<void> {
-    if (!item.song_dir) return;
+    if (item.song_dir && (item.slot_kind ?? 'SongBundle') === 'SongBundle') {
+      await this.stage.sendCommand({
+        type: 'AddSetlistSong',
+        payload: { dir: item.song_dir, insert_at: item.slot + 1 },
+      });
+      await this.stage.sendCommand({
+        type: 'UpdateSetlistSlotConfig',
+        payload: {
+          slot: item.slot + 1,
+          key_shift_semitones: item.key_shift_semitones,
+          bpm_override: item.bpm_override,
+          transition_mode: item.transition_mode,
+          crossfade_sec: item.crossfade_sec,
+          ambient_pad_enabled: item.ambient_pad_enabled,
+          pad_key_override: item.pad_key_override,
+          pad_lock: item.pad_lock ?? null,
+          click_mode: item.click_mode,
+          section_id: item.section_id ?? null,
+          percussion_lock: this.clonePercussionLock(item.percussion_lock),
+        },
+      });
+      this.selectedStudioSlot.set(item.slot + 1);
+      return;
+    }
+
+    const clonedLock = this.clonePercussionLock(item.percussion_lock);
     await this.stage.sendCommand({
-      type: 'AddSetlistSong',
-      payload: { dir: item.song_dir, insert_at: item.slot + 1 },
+      type: 'AddStandaloneSetlistSlot',
+      payload: {
+        title: item.title,
+        slot_kind: item.slot_kind ?? 'PercussionGroove',
+        key: item.effective_key,
+        bpm: item.effective_bpm,
+        time_signature: item.time_signature ?? [4, 4],
+        section_id: item.section_id ?? null,
+        insert_at: item.slot + 1,
+        percussion_style: clonedLock?.style ?? null,
+        starting_loop_section_id: clonedLock?.active_loop_section_id ?? null,
+        ambient_pad_enabled: item.ambient_pad_enabled,
+        percussion_lock: clonedLock,
+      },
     });
     await this.stage.sendCommand({
       type: 'UpdateSetlistSlotConfig',
       payload: {
         slot: item.slot + 1,
-        key_shift_semitones: item.key_shift_semitones,
-        bpm_override: item.bpm_override,
         transition_mode: item.transition_mode,
         crossfade_sec: item.crossfade_sec,
-        ambient_pad_enabled: item.ambient_pad_enabled,
+        click_mode: item.click_mode,
         pad_key_override: item.pad_key_override,
         pad_lock: item.pad_lock ?? null,
-        click_mode: item.click_mode,
       },
     });
     this.selectedStudioSlot.set(item.slot + 1);
   }
 
-  async onDropOnSetlist(event: CdkDragDrop<SetlistItemSnapshot[]>): Promise<void> {
-    if (event.previousContainer === event.container) {
-      if (event.previousIndex !== event.currentIndex) {
-        await this.stage.sendCommand({
-          type: 'MoveSetlistSlot',
-          payload: { from: event.previousIndex, to: event.currentIndex },
-        });
-        this.selectedStudioSlot.set(event.currentIndex);
+  async onDropOnBucket(event: CdkDragDrop<SetlistBucket>): Promise<void> {
+    if (event.previousContainer.id === 'studio-library-list') {
+      const draggedEntry = event.item.data as LibrarySongEntry | undefined;
+      if (!draggedEntry) return;
+      const targetBucket = event.container.data;
+      const targetSectionId = targetBucket?.section?.id ?? null;
+      let insertAt: number | undefined;
+      if (targetBucket && targetBucket.items.length > 0) {
+        insertAt =
+          event.currentIndex < targetBucket.items.length
+            ? targetBucket.items[event.currentIndex].slot
+            : targetBucket.items[targetBucket.items.length - 1].slot + 1;
+      } else if (targetSectionId) {
+        insertAt = computeSectionInsertSlot(
+          this.snap().setlist_sections,
+          this.snap().setlist_items,
+          targetSectionId,
+        );
+      } else {
+        insertAt = event.currentIndex;
       }
+      await this.addSongToSetlist(draggedEntry, insertAt, targetSectionId);
       return;
     }
 
-    const draggedEntry = event.item.data as LibrarySongEntry | undefined;
-    if (draggedEntry) {
-      await this.addSongToSetlist(draggedEntry, event.currentIndex);
+    const item = event.item.data as SetlistItemSnapshot | undefined;
+    const targetBucket = event.container.data;
+    if (!item || !targetBucket) return;
+
+    const { toSlot, sectionId } = computeCrossBucketMove(
+      item.slot,
+      targetBucket,
+      event.currentIndex,
+      this.snap().setlist_items,
+      this.snap().setlist_sections,
+    );
+    const prevSectionId = item.section_id ?? null;
+    if (sectionId !== prevSectionId) {
+      await this.stage.sendCommand({
+        type: 'UpdateSetlistSlotConfig',
+        payload: { slot: item.slot, section_id: sectionId },
+      });
     }
+    if (item.slot !== toSlot) {
+      await this.stage.sendCommand({
+        type: 'MoveSetlistSlot',
+        payload: { from: item.slot, to: toSlot },
+      });
+    }
+    this.selectedStudioSlot.set(toSlot);
   }
 
   async adjustSlotKey(item: SetlistItemSnapshot, delta: number): Promise<void> {
@@ -311,6 +559,17 @@ export class SetlistStudioComponent {
       });
       return;
     }
+    if (item.slot_kind && item.slot_kind !== 'SongBundle') {
+      await this.stage.sendCommand({
+        type: 'UpdateSetlistSlotConfig',
+        payload: {
+          slot: item.slot,
+          original_key: targetKey,
+          key_shift_semitones: 0,
+        },
+      });
+      return;
+    }
     const diff = computeKeySemitoneShift(item.original_key, targetKey);
     if (diff === null) return;
     await this.stage.sendCommand({
@@ -320,6 +579,50 @@ export class SetlistStudioComponent {
         key_shift_semitones: diff,
       },
     });
+  }
+
+  slotTimeSignatureValue(item: SetlistItemSnapshot): string {
+    const ts = item.time_signature;
+    return ts && ts.length === 2 ? formatTimeSignature(ts) : '4/4';
+  }
+
+  formatLoopTimeSig(lp: CustomPercussionPattern): string {
+    return formatTimeSignature(resolvePatternTimeSignature(lp));
+  }
+
+  async setSlotTimeSignature(item: SetlistItemSnapshot, timeSigRaw: string): Promise<void> {
+    const [num, den] = parseTimeSignature(timeSigRaw);
+    await this.stage.sendCommand({
+      type: 'UpdateSetlistSlotConfig',
+      payload: {
+        slot: item.slot,
+        time_signature: [num, den],
+      },
+    });
+  }
+
+  startRenameSlot(item: SetlistItemSnapshot, event?: Event): void {
+    event?.stopPropagation();
+    this.editingTitleSlot.set(item.slot);
+    this.editingTitleDraft.set(item.title);
+  }
+
+  async commitRenameSlot(item: SetlistItemSnapshot): Promise<void> {
+    if (this.editingTitleSlot() !== item.slot) return;
+    const clean = this.editingTitleDraft().trim();
+    this.editingTitleSlot.set(null);
+    if (!clean || clean === item.title) return;
+    await this.stage.sendCommand({
+      type: 'UpdateSetlistSlotConfig',
+      payload: {
+        slot: item.slot,
+        title: clean,
+      },
+    });
+  }
+
+  cancelRenameSlot(): void {
+    this.editingTitleSlot.set(null);
   }
 
   async setSlotCrossfadeSec(item: SetlistItemSnapshot, secRaw: number | string): Promise<void> {
@@ -410,11 +713,47 @@ export class SetlistStudioComponent {
     });
   }
 
+  private clonePercussionLock(
+    lock: PercussionLockConfig | null | undefined,
+  ): PercussionLockConfig | null {
+    if (!lock) return null;
+    return {
+      ...lock,
+      custom_pattern: lock.custom_pattern ? cloneCustomPattern(lock.custom_pattern) : null,
+      channels: lock.channels.map((c) => ({ ...c })),
+      loop_sections: (lock.loop_sections ?? []).map((sec) => ({
+        ...sec,
+        muted_instruments: [...(sec.muted_instruments ?? [])],
+        custom_pattern: sec.custom_pattern ? cloneCustomPattern(sec.custom_pattern) : null,
+      })),
+    };
+  }
+
   slotPercussionGrooveValue(item: SetlistItemSnapshot): string {
-    if (item.percussion_lock?.custom_pattern) {
-      return `custom:${item.percussion_lock.custom_pattern.id}`;
-    }
-    return `style:${item.percussion_lock?.style ?? this.snap().percussion_style}`;
+    return resolveLoopSelectionValue(item.percussion_lock, this.snap().percussion_style);
+  }
+
+  describeSlotLoop(item: SetlistItemSnapshot): string {
+    return describeAttachedLoop(item.percussion_lock, this.snap().percussion_style);
+  }
+
+  slotLoopSections(item: SetlistItemSnapshot): LoopSectionDef[] {
+    return item.percussion_lock?.loop_sections && item.percussion_lock.loop_sections.length > 0
+      ? item.percussion_lock.loop_sections
+      : defaultLoopSections();
+  }
+
+  hasSavedSession(id: string | null | undefined): boolean {
+    return Boolean(id && this.stage.drumLoopSessions().some((s) => s.id === id));
+  }
+
+  hasSavedLoop(id: string | null | undefined): boolean {
+    return Boolean(id && this.stage.percussionLoops().some((l) => l.id === id));
+  }
+
+  async attachLoopSourceToSlot(item: SetlistItemSnapshot, loopSource: string): Promise<void> {
+    await this.setSlotPercussionGroove(item, loopSource);
+    this.selectedStudioSlot.set(item.slot);
   }
 
   async setSlotPercussionGroove(item: SetlistItemSnapshot, selected: string): Promise<void> {
@@ -428,6 +767,7 @@ export class SetlistStudioComponent {
         selected,
         this.stage.percussionLoops(),
         this.snap().percussion_custom_pattern ?? item.percussion_lock?.custom_pattern ?? null,
+        this.stage.drumLoopSessions(),
       );
       if (groovePatch) {
         await this.stage.sendCommand({
@@ -459,17 +799,44 @@ export class SetlistStudioComponent {
             : defaultPercussionChannels(),
         };
 
+    if (selected.startsWith('session:')) {
+      const id = selected.slice('session:'.length);
+      const found = this.stage.drumLoopSessions().find((sess) => sess.id === id);
+      if (!found) return;
+      const built = buildPercussionLockFromSession(
+        found,
+        item.percussion_lock?.active_loop_section_id ?? null,
+        {
+          gain: baseLock.gain,
+          iem_send: baseLock.iem_send,
+          follow_sections: baseLock.follow_sections,
+        },
+      );
+      const nextLock: PercussionLockConfig = {
+        ...built,
+        mode: baseLock.mode === 'Off' ? 'PercussionOnly' : baseLock.mode,
+      };
+      await this.stage.sendCommand({
+        type: 'UpdateSetlistSlotConfig',
+        payload: { slot: item.slot, percussion_lock: nextLock },
+      });
+      return;
+    }
+
     if (selected.startsWith('custom:')) {
       const id = selected.slice('custom:'.length);
       const found =
         this.stage.percussionLoops().find((l) => l.id === id) ??
+        (this.snap().percussion_custom_pattern?.id === id
+          ? this.snap().percussion_custom_pattern
+          : null) ??
         item.percussion_lock?.custom_pattern;
       if (!found) return;
-      const nextLock: PercussionLockConfig = {
-        ...baseLock,
-        mode: baseLock.mode === 'Off' ? 'PercussionOnly' : baseLock.mode,
-        custom_pattern: { ...found, hits: found.hits.map((h) => ({ ...h })) },
-      };
+      const nextLock = buildPercussionLockFromCustomLoop(
+        found,
+        item.percussion_lock?.active_loop_section_id ?? null,
+        baseLock,
+      );
       await this.stage.sendCommand({
         type: 'UpdateSetlistSlotConfig',
         payload: { slot: item.slot, percussion_lock: nextLock },
@@ -479,12 +846,11 @@ export class SetlistStudioComponent {
 
     if (selected.startsWith('style:')) {
       const style = selected.slice('style:'.length) as PercussionStyle;
-      const nextLock: PercussionLockConfig = {
-        ...baseLock,
-        mode: baseLock.mode === 'Off' ? 'PercussionOnly' : baseLock.mode,
+      const nextLock = buildPercussionLockFromStyle(
         style,
-        custom_pattern: null,
-      };
+        item.percussion_lock?.active_loop_section_id ?? null,
+        baseLock,
+      );
       await this.stage.sendCommand({
         type: 'UpdateSetlistSlotConfig',
         payload: { slot: item.slot, percussion_lock: nextLock },
@@ -519,26 +885,319 @@ export class SetlistStudioComponent {
 
   async removeServiceSection(id: string): Promise<void> {
     await this.stage.sendCommand({ type: 'RemoveSetlistSection', payload: id });
+    if (this.activeTargetSectionId() === id) {
+      this.activeTargetSectionId.set(null);
+    }
   }
 
-  async createStandaloneSlot(): Promise<void> {
-    const [bpbRaw, unitRaw] = this.newStandaloneTimeSig().split('/').map(Number);
+  toggleTargetSection(sectionId: string): void {
+    this.activeTargetSectionId.update((cur) => (cur === sectionId ? null : sectionId));
+  }
+
+  async addSundayServiceSections(): Promise<void> {
+    const existing = this.snap().setlist_sections;
+    const existingIds = new Set(existing.map((s) => s.id));
+    const nextSections = buildSundayServiceSections(existing);
+    const toAdd = nextSections.filter((sec) => !existingIds.has(sec.id));
+    await Promise.all(
+      toAdd.map((sec) => this.stage.sendCommand({ type: 'UpsertSetlistSection', payload: sec })),
+    );
+    if (!this.activeTargetSectionId() && nextSections.length > 0) {
+      this.activeTargetSectionId.set(nextSections[0].id);
+    }
+  }
+
+  async startSundayStarterSetlist(): Promise<void> {
+    await this.addSundayServiceSections();
+    const firstPraise =
+      this.snap().setlist_sections.find((s) => s.kind === 'Praise') ??
+      this.snap().setlist_sections[0];
+    if (firstPraise) {
+      this.activeTargetSectionId.set(firstPraise.id);
+    }
+  }
+
+  openAddLoopSongDrawer(prefill?: {
+    loopSource?: string;
+    title?: string;
+    bpm?: number;
+    timeSig?: string;
+    kind?: SetlistSlotKind;
+    sectionId?: string | null;
+  }): void {
+    this.addStandaloneOpen.set(true);
+    this.standaloneTitleTouched.set(false);
+    this.standaloneBpmTouched.set(false);
+    this.standaloneSubmitAttempted.set(false);
+    this.standaloneTitleError.set(null);
+    this.standaloneBpmError.set(null);
+
+    const kind = prefill?.kind ?? 'PercussionGroove';
+    this.newStandaloneKind.set(kind);
+    this.newStandaloneAmbientPad.set(kind === 'PadOnly');
+    this.newStandaloneTitle.set(prefill?.title ?? '');
+    const targetSecId =
+      prefill?.sectionId !== undefined
+        ? (prefill.sectionId ?? '')
+        : (this.activeTargetSection()?.id ?? '');
+    this.newStandaloneSectionId.set(targetSecId);
+    if (prefill?.bpm != null && Number.isFinite(prefill.bpm)) {
+      this.newStandaloneBpm.set(String(Math.round(prefill.bpm)));
+      this.standaloneBpmTouched.set(true);
+    } else if (!this.newStandaloneBpm().trim()) {
+      this.newStandaloneBpm.set('120');
+    }
+    if (prefill?.timeSig) {
+      this.newStandaloneTimeSig.set(prefill.timeSig);
+    }
+    if (prefill?.loopSource) {
+      this.onStandaloneLoopSourceChange(prefill.loopSource);
+    }
+    queueMicrotask(() => {
+      this.standaloneTitleInput()?.nativeElement?.focus();
+    });
+  }
+
+  onStandaloneKindChange(kind: SetlistSlotKind): void {
+    this.newStandaloneKind.set(kind);
+    this.newStandaloneAmbientPad.set(kind === 'PadOnly');
+    if (kind === 'PadOnly') {
+      this.standaloneTitleError.set(null);
+    }
+  }
+
+  onStandaloneStyleChange(style: PercussionStyle): void {
+    this.newStandaloneStyle.set(style);
+    if (style === 'Worship68' || style === 'Woro') {
+      this.newStandaloneTimeSig.set('6/8');
+    } else if (this.newStandaloneTimeSig() === '6/8' || this.newStandaloneTimeSig() === '12/8') {
+      this.newStandaloneTimeSig.set('4/4');
+    }
+    this.newStandaloneStartSection.set(
+      style === 'Worship44' || style === 'Worship68' || style === 'AcousticCajon'
+        ? 'quiet'
+        : 'groove',
+    );
+  }
+
+  onStandaloneLoopSourceChange(source: string): void {
+    this.newStandaloneLoopSource.set(source);
+    if (source.startsWith('session:')) {
+      const id = source.slice('session:'.length);
+      const sess = this.stage.drumLoopSessions().find((s) => s.id === id);
+      if (sess) {
+        this.newStandaloneStyle.set(sess.style);
+        const tsStr = formatTimeSignature(sess.time_signature ?? [4, 4]);
+        if (this.timeSignatureOptions.some((o) => o.value === tsStr)) {
+          this.newStandaloneTimeSig.set(tsStr);
+        }
+        this.newStandaloneStartSection.set(sess.sections[0]?.id ?? 'quiet');
+        if (!this.standaloneBpmTouched()) {
+          this.newStandaloneBpm.set(String(Math.round(sess.bpm || 120)));
+        }
+      }
+      return;
+    }
+    if (source.startsWith('custom:')) {
+      const id = source.slice('custom:'.length);
+      const lp = this.stage.percussionLoops().find((l) => l.id === id);
+      if (lp) {
+        const tsStr = formatTimeSignature(resolvePatternTimeSignature(lp));
+        this.newStandaloneTimeSig.set(tsStr);
+      }
+      this.newStandaloneStartSection.set('groove');
+      return;
+    }
+    if (source.startsWith('style:')) {
+      const style = source.slice('style:'.length) as PercussionStyle;
+      this.onStandaloneStyleChange(style);
+    }
+  }
+
+  onStandaloneTitleInput(val: string): void {
+    this.newStandaloneTitle.set(val);
+    if (this.standaloneTitleError() && val.trim().length > 0) {
+      this.standaloneTitleError.set(null);
+    }
+  }
+
+  onStandaloneTitleBlur(): void {
+    this.standaloneTitleTouched.set(true);
+    this.validateStandaloneTitle(false);
+  }
+
+  onStandaloneBpmInput(val: string): void {
+    this.standaloneBpmTouched.set(true);
+    this.newStandaloneBpm.set(val);
+    if (this.standaloneBpmError() && this.parseStandaloneBpm(val) !== null) {
+      this.standaloneBpmError.set(null);
+    }
+  }
+
+  onStandaloneBpmBlur(): void {
+    this.validateStandaloneBpm(false);
+  }
+
+  private parseStandaloneBpm(raw: string): number | null {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const val = Number(trimmed);
+    if (!Number.isFinite(val) || val < 30 || val > 260) return null;
+    return Math.round(val * 10) / 10;
+  }
+
+  private validateStandaloneTitle(forceShow: boolean): boolean {
+    if (this.newStandaloneKind() !== 'PercussionGroove') {
+      this.standaloneTitleError.set(null);
+      return true;
+    }
+    const valid = this.newStandaloneTitle().trim().length > 0;
+    if (!valid && (forceShow || this.standaloneTitleTouched() || this.standaloneSubmitAttempted())) {
+      this.standaloneTitleError.set('Enter a song title (for example, "Way Maker" or "Praise Medley").');
+    } else if (valid) {
+      this.standaloneTitleError.set(null);
+    }
+    return valid;
+  }
+
+  private validateStandaloneBpm(forceShow: boolean): boolean {
+    const valid = this.parseStandaloneBpm(this.newStandaloneBpm()) !== null;
+    if (!valid && (forceShow || this.standaloneBpmTouched() || this.standaloneSubmitAttempted())) {
+      this.standaloneBpmError.set('Enter a tempo between 30 and 260 BPM.');
+    } else if (valid) {
+      this.standaloneBpmError.set(null);
+    }
+    return valid;
+  }
+
+  private validateStandaloneForm(): boolean {
+    this.standaloneSubmitAttempted.set(true);
+    const titleOk = this.validateStandaloneTitle(true);
+    const bpmOk = this.validateStandaloneBpm(true);
+    if (!titleOk) {
+      this.standaloneTitleInput()?.nativeElement?.focus();
+    } else if (!bpmOk) {
+      this.standaloneBpmInput()?.nativeElement?.focus();
+    }
+    return titleOk && bpmOk;
+  }
+
+  private resolveLockForStandaloneSource(
+    source: string,
+    startSectionId: string,
+  ): { style: PercussionStyle | null; lock: PercussionLockConfig | null } {
+    const s = this.snap();
+    const defaults = {
+      gain: s.percussion_gain,
+      iem_send: s.percussion_iem_send,
+      follow_sections: true,
+    };
+    if (source.startsWith('session:')) {
+      const id = source.slice('session:'.length);
+      const found = this.stage.drumLoopSessions().find((sess) => sess.id === id);
+      if (found) {
+        return {
+          style: found.style,
+          lock: buildPercussionLockFromSession(found, startSectionId, defaults),
+        };
+      }
+    }
+    if (source.startsWith('custom:')) {
+      const id = source.slice('custom:'.length);
+      const found =
+        this.stage.percussionLoops().find((lp) => lp.id === id) ??
+        (s.percussion_custom_pattern?.id === id ? s.percussion_custom_pattern : null);
+      if (found) {
+        return {
+          style: this.newStandaloneStyle(),
+          lock: buildPercussionLockFromCustomLoop(found, startSectionId, {
+            mode: 'PercussionOnly',
+            style: this.newStandaloneStyle(),
+            intensity: 'Medium',
+            gain: defaults.gain,
+            iem_send: defaults.iem_send,
+            follow_sections: true,
+            room_mix: s.percussion_room_mix,
+            kit_name: s.percussion_kit_name,
+            kit_dir: s.percussion_kit_dir,
+            channels: s.percussion_channels.length
+              ? s.percussion_channels.map((c) => ({ ...c }))
+              : defaultPercussionChannels(),
+          }),
+        };
+      }
+    }
+    const style = (
+      source.startsWith('style:') ? source.slice('style:'.length) : this.newStandaloneStyle()
+    ) as PercussionStyle;
+    return {
+      style,
+      lock: buildPercussionLockFromStyle(style, startSectionId, {
+        mode: 'PercussionOnly',
+        style,
+        intensity: 'Medium',
+        gain: defaults.gain,
+        iem_send: defaults.iem_send,
+        follow_sections: true,
+        room_mix: s.percussion_room_mix,
+        kit_name: s.percussion_kit_name,
+        kit_dir: s.percussion_kit_dir,
+        channels: s.percussion_channels.length
+          ? s.percussion_channels.map((c) => ({ ...c }))
+          : defaultPercussionChannels(),
+      }),
+    };
+  }
+
+  async createStandaloneSlot(andOpenLoopStudio = false): Promise<void> {
+    if (!this.validateStandaloneForm()) return;
+    const [numTs, denTs] = parseTimeSignature(this.newStandaloneTimeSig());
+    const kind = this.newStandaloneKind();
+    const bpm = this.parseStandaloneBpm(this.newStandaloneBpm()) ?? 120;
+    const cleanTitle = this.newStandaloneTitle().trim() || 'Pad Underscore';
+    const resolved =
+      kind === 'PercussionGroove'
+        ? this.resolveLockForStandaloneSource(
+            this.newStandaloneLoopSource(),
+            this.newStandaloneStartSection(),
+          )
+        : { style: null, lock: null };
+    const targetSecId = this.newStandaloneSectionId() || null;
+    const insertIdx = targetSecId
+      ? computeSectionInsertSlot(
+          this.snap().setlist_sections,
+          this.snap().setlist_items,
+          targetSecId,
+        )
+      : null;
+
     await this.stage.sendCommand({
       type: 'AddStandaloneSetlistSlot',
       payload: {
-        title: this.newStandaloneTitle().trim() || 'Standalone Slot',
-        slot_kind: this.newStandaloneKind(),
-        key: this.newStandaloneKey() || 'C',
-        bpm: Number(this.newStandaloneBpm()) || 72,
-        time_signature: [
-          Number.isFinite(bpbRaw) && bpbRaw > 0 ? bpbRaw : 4,
-          Number.isFinite(unitRaw) && unitRaw > 0 ? unitRaw : 4,
-        ],
-        section_id: this.newStandaloneSectionId() || null,
-        insert_at: null,
+        title: cleanTitle,
+        slot_kind: kind,
+        key: this.newStandaloneKey() || 'G',
+        bpm,
+        time_signature: [numTs, denTs],
+        section_id: targetSecId,
+        insert_at: insertIdx,
+        percussion_style: resolved.style,
+        starting_loop_section_id:
+          kind === 'PercussionGroove' ? this.newStandaloneStartSection() : null,
+        ambient_pad_enabled: this.newStandaloneAmbientPad(),
+        percussion_lock: resolved.lock,
       },
     });
+    const newLen = this.snap().setlist_items.length;
+    const createdSlot =
+      insertIdx !== null
+        ? Math.max(0, Math.min(newLen - 1, insertIdx))
+        : Math.max(0, newLen - 1);
+    this.selectedStudioSlot.set(createdSlot);
     this.addStandaloneOpen.set(false);
+    if (andOpenLoopStudio && kind === 'PercussionGroove') {
+      this.openInLoopStudio.emit(createdSlot);
+    }
   }
 
   isStudioSlotChecked(slot: number): boolean {
@@ -613,6 +1272,7 @@ export class SetlistStudioComponent {
       this.batchPercussionStyle(),
       this.stage.percussionLoops(),
       this.snap().percussion_custom_pattern,
+      this.stage.drumLoopSessions(),
     );
     if (groovePatch) {
       Object.assign(patch, groovePatch);
@@ -760,6 +1420,7 @@ export class SetlistStudioComponent {
       val,
       this.stage.percussionLoops(),
       this.snap().percussion_custom_pattern,
+      this.stage.drumLoopSessions(),
     );
     if (groovePatch) {
       void this.dispatchStudioBatchFields(groovePatch);
@@ -814,6 +1475,7 @@ export class SetlistStudioComponent {
     this.stage.activeSetlistPath.set(null);
     this.selectedStudioSlot.set(null);
     this.selectedStudioSlots.set([]);
+    this.activeTargetSectionId.set(null);
   }
 
   hasCurrentSetlistContent(): boolean {
@@ -825,6 +1487,7 @@ export class SetlistStudioComponent {
     const next = !this.newSetlistOpen();
     this.newSetlistOpen.set(next);
     if (next) {
+      this.newSetlistStarter.set('sunday-service');
       this.newSetlistSaveCurrent.set(true);
       this.newSetlistName.set('');
     }
@@ -834,15 +1497,19 @@ export class SetlistStudioComponent {
     if (this.newSetlistBusy()) return;
     this.newSetlistBusy.set(true);
     try {
+      const sections =
+        this.newSetlistStarter() === 'sunday-service' ? buildSundayServiceSections() : [];
       const ok = await this.stage.createNewSetlist({
         name: this.newSetlistName(),
         saveCurrent: this.newSetlistSaveCurrent(),
         saveAsCustomPath,
+        sections,
       });
       if (ok) {
         this.selectedStudioSlot.set(null);
         this.selectedStudioSlots.set([]);
         this.selectionAnchorSlot.set(null);
+        this.activeTargetSectionId.set(sections[0]?.id ?? null);
         this.newSetlistName.set('');
         this.newSetlistOpen.set(false);
       }
@@ -906,6 +1573,9 @@ export class SetlistStudioComponent {
   }
 
   libraryEntryForSlot(item: SetlistItemSnapshot): LibrarySongEntry | null {
+    if (!item.song_dir || (item.slot_kind ?? 'SongBundle') !== 'SongBundle') {
+      return null;
+    }
     return (
       this.stage
         .libraryEntries()

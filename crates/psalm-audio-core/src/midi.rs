@@ -63,6 +63,10 @@ pub enum MidiTarget {
     PercussionGain,
     PercussionIntensityUp,
     PercussionIntensityDown,
+    LoopSectionBySlot(usize),
+    LoopSectionByName(String),
+    NextLoopSection,
+    PrevLoopSection,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

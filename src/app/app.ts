@@ -25,11 +25,14 @@ import {
   PERCUSSION_INSTRUMENT_META,
   PERCUSSION_STYLE_OPTIONS,
   SERVICE_SECTION_PRESETS,
+  defaultLoopSections,
   type ClickMode,
   type CustomPatternHit,
   type CustomPercussionPattern,
   type GrooveIntensity,
   type HitVariant,
+  type LoopSectionDef,
+  type LoopSwitchTiming,
   type MidiTarget,
   type MidiTriggerBehavior,
   type OutputRoutingMode,
@@ -55,8 +58,10 @@ import {
   type WorkspaceMode,
 } from './models/engine.models';
 import {
+  SUNDAY_SERVICE_SECTION_KINDS,
   buildNewSection,
   buildSetlistBuckets,
+  buildSundayServiceSections,
   computeCrossBucketMove,
   parseBatchBpmInput,
   parseBatchCrossfadeInput,
@@ -65,12 +70,23 @@ import {
   serializeSetlistManifest,
   toggleMultiSelectSlot,
   type SetlistBucket,
+  type SetlistStarterTemplate,
 } from './models/setlist.helpers';
 import { ImportWorkbenchComponent } from './components/import-workbench/import-workbench.component';
 import { LoopStudioComponent } from './components/loop-studio/loop-studio.component';
 import { RotaryDialComponent } from './components/rotary-dial/rotary-dial.component';
 import { SetlistStudioComponent } from './components/setlist-studio/setlist-studio.component';
-import { expandPatternBars, rescalePatternGrid, sanitizeLoopId } from './models/loop-pattern.helpers';
+import {
+  LOOP_TIME_SIGNATURE_OPTIONS,
+  changePatternTimeSignature,
+  expandPatternBars,
+  formatTimeSignature,
+  getGridOptionsForTimeSignature,
+  parseTimeSignature,
+  rescalePatternGrid,
+  resolvePatternTimeSignature,
+  sanitizeLoopId,
+} from './models/loop-pattern.helpers';
 import { PsalmStageService, SONG_KEY_OPTIONS } from './services/psalm-stage.service';
 
 export const UI_SESSION_STORAGE_KEY = 'psalm-stage.ui-session.v1';
@@ -236,6 +252,26 @@ export class App {
     const s = this.snap();
     return s.active_setlist_slot !== null ? (s.setlist_items[s.active_setlist_slot] ?? null) : null;
   });
+  protected readonly isDrumLoopSession = computed(
+    () => this.snap().active_slot_kind === 'PercussionGroove',
+  );
+  protected readonly activeLoopStyleLabel = computed(() => {
+    const s = this.snap();
+    const sessionName = this.activeSetlistItem()?.percussion_lock?.loop_session_name;
+    if (sessionName) {
+      return `★ ${sessionName}`;
+    }
+    if (s.percussion_custom_pattern) {
+      return `★ ${s.percussion_custom_pattern.name}`;
+    }
+    return (
+      PERCUSSION_STYLE_OPTIONS.find((opt) => opt.value === s.percussion_style)?.label ??
+      s.percussion_style
+    );
+  });
+  protected readonly loopStudioTargetSlot = signal<number | null>(null);
+  protected readonly loopSectionEditorOpen = signal<boolean>(false);
+  protected readonly loopSectionsDraft = signal<LoopSectionDef[]>([]);
 
   // SPEC-017 / SPEC-018 / SPEC-019: Live Stage Setlist Sections, Multi-Select Batch & Percussion Rack
   protected readonly sectionPresetOptions = SERVICE_SECTION_PRESETS;
@@ -261,18 +297,56 @@ export class App {
   protected readonly addSlotDrawerOpen = signal<boolean>(false);
   protected readonly newSetlistDrawerOpen = signal<boolean>(false);
   protected readonly newSetlistName = signal<string>('');
+  protected readonly newSetlistStarter = signal<SetlistStarterTemplate>('sunday-service');
   protected readonly newSetlistSaveCurrent = signal<boolean>(true);
   protected readonly newSetlistBusy = signal<boolean>(false);
+  protected readonly hasMissingSundaySections = computed<boolean>(() => {
+    const existing = new Set(this.snap().setlist_sections.map((s) => s.kind));
+    return SUNDAY_SERVICE_SECTION_KINDS.some((k) => !existing.has(k));
+  });
   protected readonly newStandaloneTitle = signal<string>('Sermon Underscore');
   protected readonly newStandaloneKind = signal<SetlistSlotKind>('PadOnly');
   protected readonly newStandaloneKey = signal<string>('D');
   protected readonly newStandaloneBpm = signal<number>(72);
   protected readonly newStandaloneTimeSig = signal<string>('4/4');
   protected readonly newStandaloneSectionId = signal<string>('');
+  protected readonly newStandaloneStyle = signal<PercussionStyle>('Worship44');
+  protected readonly newStandaloneStartSection = signal<string>('quiet');
   protected readonly percussionMixerExpanded = signal<boolean>(
     this.initialUiSession.percussionMixerExpanded,
   );
+  protected readonly percussionMixerShowAll = signal<boolean>(false);
+  protected readonly visibleStagePercussionChannels = computed(() => {
+    const s = this.snap();
+    if (this.percussionMixerShowAll()) return s.percussion_channels;
+    const used = new Set<PercussionInstrument>();
+    for (const sec of s.loop_sections) {
+      for (const h of sec.custom_pattern?.hits ?? []) used.add(h.instrument);
+    }
+    for (const h of s.percussion_custom_pattern?.hits ?? []) used.add(h.instrument);
+    if (used.size === 0) {
+      // Show classic 9 core instruments cleanly when using built-in style preset
+      return s.percussion_channels.filter((ch) =>
+        [
+          'Kick',
+          'Snare',
+          'HiHat',
+          'Gangan',
+          'Djembe',
+          'Sekere',
+          'HandDrums',
+          'Tambourine',
+          'Shaker',
+          'Claps',
+          'Clave',
+          'Bell',
+        ].includes(ch.instrument),
+      );
+    }
+    return s.percussion_channels.filter((ch) => used.has(ch.instrument) || !ch.enabled);
+  });
   protected readonly percussionStudioOpen = signal<boolean>(false);
+  protected readonly loopTimeSignatureOptions = LOOP_TIME_SIGNATURE_OPTIONS;
   protected readonly loopDraft = signal<CustomPercussionPattern>({
     id: 'sunday-makossa',
     name: 'Sunday Makossa Loop',
@@ -280,7 +354,30 @@ export class App {
     bars_in_cycle: 1,
     swing: 0.03,
     is_compound: false,
+    time_signature: [4, 4],
     hits: [],
+  });
+  protected readonly loopDraftTimeSigKey = computed<string>(() =>
+    formatTimeSignature(resolvePatternTimeSignature(this.loopDraft())),
+  );
+  protected readonly loopDraftGridOptions = computed(() => {
+    const d = this.loopDraft();
+    const ts = resolvePatternTimeSignature(d);
+    const base = getGridOptionsForTimeSignature(ts);
+    if (base.some((o) => o.stepsPerBar === d.steps_per_bar)) {
+      return base;
+    }
+    return [
+      ...base,
+      {
+        stepsPerBar: d.steps_per_bar,
+        label: `Custom (${d.steps_per_bar} Steps)`,
+        shortLabel: `${d.steps_per_bar} Steps`,
+        stepsPerBeat: Math.max(1, Math.round(d.steps_per_bar / Math.max(1, ts[0]))),
+        isCompound: d.is_compound,
+        subdivisionKind: 'sixteenth' as const,
+      },
+    ];
   });
   protected readonly loopPaintIntensity = signal<GrooveIntensity>('Low');
   protected readonly loopPaintVariant = signal<HitVariant>('Standard');
@@ -400,7 +497,12 @@ export class App {
       void this.stage.sendCommand({ type: 'ToggleClickMuted' });
     } else if (/^[1-9]$/.test(ev.key)) {
       const slot = Number(ev.key) - 1;
-      if (slot < this.snap().sections.length) {
+      if (this.isDrumLoopSession()) {
+        if (slot < this.snap().loop_sections.length) {
+          ev.preventDefault();
+          void this.stage.sendCommand({ type: 'SelectLoopSectionBySlot', payload: slot });
+        }
+      } else if (slot < this.snap().sections.length) {
         ev.preventDefault();
         void this.stage.sendCommand({ type: 'QueueSectionBySlot', payload: slot });
       }
@@ -411,6 +513,9 @@ export class App {
     if (this.liveLock() && mode !== 'stage') {
       return;
     }
+    if (mode !== 'loops') {
+      this.loopStudioTargetSlot.set(null);
+    }
     this.workspaceMode.set(mode);
   }
 
@@ -419,6 +524,7 @@ export class App {
     this.stage.liveLockActive.set(locked);
     void this.stage.setLiveKeepAwake(locked);
     if (locked) {
+      this.loopStudioTargetSlot.set(null);
       this.workspaceMode.set('stage');
     }
   }
@@ -427,6 +533,25 @@ export class App {
     if (this.liveLock()) return;
     this.workbenchTargetDir.set(dir);
     this.workspaceMode.set('workbench');
+  }
+
+  protected async openSlotInLoopStudio(slotIndex: number | null): Promise<void> {
+    if (this.liveLock()) return;
+    if (slotIndex !== null) {
+      if (this.snap().is_playing) {
+        await this.stage.sendCommand({ type: 'Stop' });
+      }
+      if (this.snap().active_setlist_slot !== slotIndex) {
+        await this.stage.sendCommand({ type: 'SelectSetlistSlot', payload: slotIndex });
+      }
+    }
+    this.loopStudioTargetSlot.set(slotIndex);
+    this.workspaceMode.set('loops');
+  }
+
+  protected returnFromLoopStudio(): void {
+    this.loopStudioTargetSlot.set(null);
+    this.workspaceMode.set('studio');
   }
 
   protected onPlayStop(): void {
@@ -460,6 +585,132 @@ export class App {
     }
     void this.stage.sendCommand({ type: 'QueueSectionById', payload: sectionId });
     void slotIndex;
+  }
+
+  protected onLoopSectionTap(section: LoopSectionDef, slotIndex: number): void {
+    if (this.stage.midiAssignMode()) {
+      this.stage.startListeningForTarget(
+        { type: 'LoopSectionBySlot', value: slotIndex },
+        `Loop Section #${slotIndex + 1} (${section.name})`,
+        'Momentary',
+      );
+      return;
+    }
+    void this.stage.sendCommand({ type: 'SelectLoopSectionById', payload: section.id });
+  }
+
+  protected onLoopSwitchTimingChange(timing: LoopSwitchTiming): void {
+    if (this.liveLock()) return;
+    void this.stage.sendCommand({ type: 'SetLoopSwitchTiming', payload: timing });
+  }
+
+  protected onToggleLoopTransitionAccent(): void {
+    void this.stage.sendCommand({
+      type: 'SetLoopTransitionAccent',
+      payload: !this.snap().loop_transition_accent,
+    });
+  }
+
+  protected loopSectionSummary(section: LoopSectionDef): string {
+    const energyPct = Math.round((section.gain_scale ?? 1) * 100);
+    const muted = section.muted_instruments ?? [];
+    if (section.custom_pattern) {
+      return `★ ${section.custom_pattern.name} • ${energyPct}%`;
+    }
+    if (muted.length > 0) {
+      const mutedNames = muted
+        .slice(0, 2)
+        .map(
+          (inst) =>
+            PERCUSSION_INSTRUMENT_META.find((m) => m.instrument === inst)?.shortLabel ?? inst,
+        )
+        .join(', ');
+      const suffix = muted.length > 2 ? ` +${muted.length - 2}` : '';
+      return `${section.intensity} • ${energyPct}% • −${mutedNames}${suffix}`;
+    }
+    return `${section.intensity} • ${energyPct}%`;
+  }
+
+  protected onToggleLoopSectionEditor(): void {
+    if (this.liveLock()) return;
+    const nextOpen = !this.loopSectionEditorOpen();
+    if (nextOpen) {
+      const current = this.snap().loop_sections;
+      this.loopSectionsDraft.set(
+        (current.length > 0 ? current : defaultLoopSections()).map((s) => ({
+          ...s,
+          muted_instruments: [...(s.muted_instruments ?? [])],
+        })),
+      );
+    }
+    this.loopSectionEditorOpen.set(nextOpen);
+  }
+
+  protected onUpdateLoopSectionDraft(
+    index: number,
+    patch: Partial<Pick<LoopSectionDef, 'name' | 'color' | 'intensity' | 'gain_scale'>>,
+  ): void {
+    this.loopSectionsDraft.update((list) =>
+      list.map((s, idx) => (idx === index ? { ...s, ...patch } : s)),
+    );
+  }
+
+  protected onToggleDraftSectionMute(index: number, instrument: PercussionInstrument): void {
+    this.loopSectionsDraft.update((list) =>
+      list.map((s, idx) => {
+        if (idx !== index) return s;
+        const muted = new Set(s.muted_instruments ?? []);
+        if (muted.has(instrument)) {
+          muted.delete(instrument);
+        } else {
+          muted.add(instrument);
+        }
+        return { ...s, muted_instruments: Array.from(muted) };
+      }),
+    );
+  }
+
+  protected onAddLoopSectionDraft(): void {
+    this.loopSectionsDraft.update((list) => {
+      if (list.length >= 9) return list;
+      const nextNum = list.length + 1;
+      return [
+        ...list,
+        {
+          id: `custom-${Date.now()}-${nextNum}`,
+          name: `Breakdown ${nextNum}`,
+          color: 'violet',
+          intensity: 'Low',
+          gain_scale: 0.72,
+          muted_instruments: ['Snare', 'Claps', 'Bell'],
+          custom_pattern: null,
+        },
+      ];
+    });
+  }
+
+  protected onRemoveLoopSectionDraft(index: number): void {
+    this.loopSectionsDraft.update((list) => {
+      if (list.length <= 1) return list;
+      return list.filter((_, idx) => idx !== index);
+    });
+  }
+
+  protected onResetLoopSectionsDraft(): void {
+    this.loopSectionsDraft.set(defaultLoopSections());
+  }
+
+  protected onSaveLoopSectionsDraft(): void {
+    const cleaned = this.loopSectionsDraft()
+      .slice(0, 9)
+      .map((s, idx) => ({
+        ...s,
+        id: s.id.trim() || `loop-sec-${idx + 1}`,
+        name: s.name.trim() || `Section ${idx + 1}`,
+        gain_scale: Math.max(0.35, Math.min(1.25, Number(s.gain_scale) || 1.0)),
+      }));
+    void this.stage.sendCommand({ type: 'SetLoopSections', payload: cleaned });
+    this.loopSectionEditorOpen.set(false);
   }
 
   protected onKeyAdjust(delta: number): void {
@@ -1032,6 +1283,7 @@ export class App {
       val,
       this.stage.percussionLoops(),
       this.snap().percussion_custom_pattern,
+      this.stage.drumLoopSessions(),
     );
     if (groovePatch) {
       this.dispatchBatchToSelected(groovePatch);
@@ -1084,6 +1336,7 @@ export class App {
     const next = !this.newSetlistDrawerOpen();
     this.newSetlistDrawerOpen.set(next);
     if (next) {
+      this.newSetlistStarter.set('sunday-service');
       this.newSetlistSaveCurrent.set(true);
       this.newSetlistName.set('');
     }
@@ -1093,10 +1346,13 @@ export class App {
     if (this.liveLock() || this.newSetlistBusy()) return;
     this.newSetlistBusy.set(true);
     try {
+      const starterSections =
+        this.newSetlistStarter() === 'sunday-service' ? buildSundayServiceSections() : [];
       const ok = await this.stage.createNewSetlist({
         name: this.newSetlistName(),
         saveCurrent: this.newSetlistSaveCurrent(),
         saveAsCustomPath,
+        sections: starterSections,
       });
       if (ok) {
         this.selectedSetlistSlots.set([]);
@@ -1107,6 +1363,16 @@ export class App {
     } finally {
       this.newSetlistBusy.set(false);
     }
+  }
+
+  protected async onAddSundayServiceSections(): Promise<void> {
+    if (this.liveLock()) return;
+    const existing = this.snap().setlist_sections;
+    const existingIds = new Set(existing.map((s) => s.id));
+    const toAdd = buildSundayServiceSections(existing).filter((sec) => !existingIds.has(sec.id));
+    await Promise.all(
+      toAdd.map((sec) => this.stage.sendCommand({ type: 'UpsertSetlistSection', payload: sec })),
+    );
   }
 
   protected onLiveStageDrop(
@@ -1122,6 +1388,7 @@ export class App {
       targetBucket,
       event.currentIndex,
       this.snap().setlist_items,
+      this.snap().setlist_sections,
     );
     const prevSectionId = item.section_id ?? null;
     if (sectionId !== prevSectionId) {
@@ -1246,6 +1513,7 @@ export class App {
       this.batchPercussionStyle(),
       this.stage.percussionLoops(),
       this.snap().percussion_custom_pattern,
+      this.stage.drumLoopSessions(),
     );
     if (groovePatch) {
       Object.assign(patch, groovePatch);
@@ -1328,6 +1596,33 @@ export class App {
     });
   }
 
+  protected onNewStandaloneKindChange(kind: SetlistSlotKind): void {
+    this.newStandaloneKind.set(kind);
+    if (kind === 'PercussionGroove') {
+      if (this.newStandaloneTitle() === 'Sermon Underscore') {
+        this.newStandaloneTitle.set('Worship Loop Session');
+      }
+    } else if (kind === 'PadOnly') {
+      if (this.newStandaloneTitle() === 'Worship Loop Session') {
+        this.newStandaloneTitle.set('Sermon Underscore');
+      }
+    }
+  }
+
+  protected onNewStandaloneStyleChange(style: PercussionStyle): void {
+    this.newStandaloneStyle.set(style);
+    if (style === 'Worship68' || style === 'Woro') {
+      this.newStandaloneTimeSig.set('6/8');
+    } else if (this.newStandaloneTimeSig() === '6/8' || this.newStandaloneTimeSig() === '12/8') {
+      this.newStandaloneTimeSig.set('4/4');
+    }
+    if (style === 'Worship44' || style === 'Worship68' || style === 'AcousticCajon') {
+      this.newStandaloneStartSection.set('quiet');
+    } else {
+      this.newStandaloneStartSection.set('groove');
+    }
+  }
+
   protected onAddStandaloneSlot(): void {
     if (this.liveLock()) return;
     const [bpbRaw, unitRaw] = this.newStandaloneTimeSig().split('/').map(Number);
@@ -1335,16 +1630,22 @@ export class App {
       Number.isFinite(bpbRaw) && bpbRaw > 0 ? bpbRaw : 4,
       Number.isFinite(unitRaw) && unitRaw > 0 ? unitRaw : 4,
     ];
+    const kind = this.newStandaloneKind();
     void this.stage.sendCommand({
       type: 'AddStandaloneSetlistSlot',
       payload: {
-        title: this.newStandaloneTitle().trim() || 'Standalone Slot',
-        slot_kind: this.newStandaloneKind(),
+        title:
+          this.newStandaloneTitle().trim() ||
+          (kind === 'PercussionGroove' ? 'Drum Loop Session' : 'Pad Underscore'),
+        slot_kind: kind,
         key: this.newStandaloneKey() || 'C',
         bpm: Number(this.newStandaloneBpm()) || 72,
         time_signature: timeSig,
         section_id: this.newStandaloneSectionId() || null,
         insert_at: null,
+        percussion_style: kind === 'PercussionGroove' ? this.newStandaloneStyle() : null,
+        starting_loop_section_id:
+          kind === 'PercussionGroove' ? this.newStandaloneStartSection() : null,
       },
     });
     this.addSlotDrawerOpen.set(false);
@@ -1388,6 +1689,13 @@ export class App {
   }
 
   protected onPercussionStyleOrLoopSelect(selected: string): void {
+    if (selected.startsWith('session:')) {
+      const id = selected.slice('session:'.length);
+      const sess = this.stage.drumLoopSessions().find((s) => s.id === id);
+      if (!sess) return;
+      void this.stage.sendCommand({ type: 'ApplyDrumLoopSession', payload: sess });
+      return;
+    }
     if (selected.startsWith('custom:')) {
       const id = selected.slice('custom:'.length);
       const found =
@@ -1576,11 +1884,14 @@ export class App {
       void this.stage.sendCommand({ type: 'StopPercussionAudition' });
       return;
     }
+    const beatsPerBar = s.percussion_custom_pattern
+      ? resolvePatternTimeSignature(s.percussion_custom_pattern)[0]
+      : Math.max(2, s.beats_per_bar || 4);
     void this.stage.sendCommand({
       type: 'StartPercussionAudition',
       payload: {
         bpm: Math.round(s.current_bpm || 112),
-        beats_per_bar: Math.max(1, s.beats_per_bar || 4),
+        beats_per_bar: beatsPerBar,
         with_click: false,
       },
     });
@@ -1588,6 +1899,24 @@ export class App {
 
   protected onLoopDraftNameChange(name: string): void {
     this.loopDraft.update((d) => ({ ...d, name }));
+  }
+
+  protected onLoopDraftTimeSigChange(tsKey: string): void {
+    const nextTs = parseTimeSignature(tsKey);
+    const updated = changePatternTimeSignature(this.loopDraft(), nextTs);
+    this.loopDraft.set(updated);
+    void this.stage.sendCommand({ type: 'SetCustomPercussionPattern', payload: updated });
+    const s = this.snap();
+    if (s.percussion_audition_playing) {
+      void this.stage.sendCommand({
+        type: 'StartPercussionAudition',
+        payload: {
+          bpm: Math.round(s.percussion_audition_bpm || s.current_bpm || 112),
+          beats_per_bar: nextTs[0],
+          with_click: false,
+        },
+      });
+    }
   }
 
   protected onLoopDraftBarsChange(bars: number): void {
@@ -2050,6 +2379,14 @@ export class App {
         return 'Percussion Intensity +';
       case 'PercussionIntensityDown':
         return 'Percussion Intensity -';
+      case 'LoopSectionBySlot':
+        return `Loop Section #${target.value + 1}`;
+      case 'LoopSectionByName':
+        return `Loop Section: ${target.value}`;
+      case 'NextLoopSection':
+        return 'Next Loop Section';
+      case 'PrevLoopSection':
+        return 'Prev Loop Section';
       default:
         return target.type;
     }

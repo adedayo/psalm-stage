@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::loader::{decode_audio_to_stereo, save_song_manifest};
 use crate::manifest::{ClickMode, SectionDef, SongManifest, StemDef};
 use crate::percussion::{
-    LoadedPercSample, PercussionEngine, PercussionSampleKitData, DEFAULT_PERCUSSION_ROOM_MIX,
+    normalize_loop_sections, DrumLoopSessionPreset, LoadedPercSample, PercussionEngine,
+    PercussionSampleKitData, DEFAULT_PERCUSSION_ROOM_MIX,
 };
 use crate::percussion_patterns::{
     CustomPercussionPattern, GrooveIntensity, HitVariant, PercussionInstrument, PercussionMode,
@@ -36,12 +37,22 @@ pub fn default_percussion_loops_root() -> PathBuf {
     home.join("Music").join("PsalmStage").join("PercussionLoops")
 }
 
+pub fn default_loop_sessions_root() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    home.join("Music").join("PsalmStage").join("LoopSessions")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum StudioKitProfile {
     #[default]
     StudioPraise,
     MakossaLive,
+    LagosAfricanLive,
     AcousticCajon,
+    IslandPraise,
 }
 
 impl StudioKitProfile {
@@ -49,7 +60,9 @@ impl StudioKitProfile {
         match self {
             Self::StudioPraise => "studio-praise-kit",
             Self::MakossaLive => "makossa-live-kit",
+            Self::LagosAfricanLive => "lagos-african-live-kit",
             Self::AcousticCajon => "acoustic-cajon-kit",
+            Self::IslandPraise => "island-praise-kit",
         }
     }
 
@@ -57,7 +70,9 @@ impl StudioKitProfile {
         match self {
             Self::StudioPraise => "Studio Praise Kit",
             Self::MakossaLive => "Makossa African Live Kit",
-            Self::AcousticCajon => "Acoustic Cajon & Shakers Kit",
+            Self::LagosAfricanLive => "Lagos African Live Kit (Gangan/Djembe/Sekere)",
+            Self::AcousticCajon => "Acoustic Cajon & Worship Kit",
+            Self::IslandPraise => "Island Praise Kit (Steelpan & Timbales)",
         }
     }
 }
@@ -202,6 +217,64 @@ fn synthesize_studio_one_shot(
     variant: HitVariant,
     sr: u32,
 ) -> (Vec<f32>, Vec<f32>) {
+    // Render newly added acoustic/African/melodic voices directly through the physical-modeling DSP engine
+    if !matches!(
+        instrument,
+        PercussionInstrument::Kick
+            | PercussionInstrument::Snare
+            | PercussionInstrument::HiHat
+            | PercussionInstrument::HandDrums
+            | PercussionInstrument::Tambourine
+            | PercussionInstrument::Shaker
+            | PercussionInstrument::Claps
+            | PercussionInstrument::Clave
+            | PercussionInstrument::Bell
+    ) {
+        let dur_sec = match (instrument, variant) {
+            (PercussionInstrument::Cymbals, HitVariant::Accent) => 1.2,
+            (PercussionInstrument::Cymbals, _) => 0.55,
+            (PercussionInstrument::SubBoom, _) => 0.80,
+            (PercussionInstrument::SteelDrum, _) => 0.50,
+            (PercussionInstrument::Toms, _) => 0.42,
+            (PercussionInstrument::Gangan, _) => 0.38,
+            (PercussionInstrument::Djembe, _) => 0.34,
+            (PercussionInstrument::Sekere, _) => 0.24,
+            (PercussionInstrument::Timbales, _) => 0.26,
+            (PercussionInstrument::Bata, _) => 0.24,
+            (PercussionInstrument::Omele, _) => 0.16,
+            (PercussionInstrument::Maracas, _) => 0.12,
+            _ => 0.30,
+        };
+        let n_frames = (dur_sec * sr as f32) as usize;
+        let mut eng = PercussionEngine::new(sr);
+        eng.mode = PercussionMode::PercussionOnly;
+        eng.room_mix = 0.0;
+        eng.gain = 1.0;
+        eng.style = match profile {
+            StudioKitProfile::LagosAfricanLive => PercussionStyle::AlujoPraise,
+            StudioKitProfile::MakossaLive => PercussionStyle::Makossa,
+            StudioKitProfile::IslandPraise => PercussionStyle::IslandCalypso,
+            StudioKitProfile::AcousticCajon => PercussionStyle::AcousticCajon,
+            StudioKitProfile::StudioPraise => PercussionStyle::WorshipBuildBallad,
+        };
+        eng.trigger_preview(instrument, variant, 0.95);
+        let mut left = vec![0.0_f32; n_frames];
+        let mut right = vec![0.0_f32; n_frames];
+        for i in 0..n_frames {
+            let (l, r) = eng.next_stereo_sample(0);
+            left[i] = l;
+            right[i] = r;
+        }
+        let fade = ((0.004 * sr as f32) as usize).min(n_frames);
+        for k in 0..fade {
+            let g = (fade - k) as f32 / fade as f32;
+            let idx = n_frames - fade + k;
+            left[idx] *= g;
+            right[idx] *= g;
+        }
+        return (left, right);
+    }
+
     let dur_sec = match (instrument, variant) {
         (PercussionInstrument::Kick, _) => 0.38,
         (PercussionInstrument::Snare, HitVariant::Soft) => 0.14,
@@ -216,6 +289,7 @@ fn synthesize_studio_one_shot(
         (PercussionInstrument::Claps, _) => 0.32,
         (PercussionInstrument::Clave, _) => 0.09,
         (PercussionInstrument::Bell, _) => 0.28,
+        _ => 0.25,
     };
     let n_frames = (dur_sec * sr as f32) as usize;
     let mut left = vec![0.0_f32; n_frames];
@@ -455,7 +529,9 @@ fn synthesize_studio_one_shot(
                 (s, s)
             }
             PercussionInstrument::Bell => {
-                let agogo = is_makossa || profile == StudioKitProfile::StudioPraise;
+                let agogo = is_makossa
+                    || profile == StudioKitProfile::StudioPraise
+                    || profile == StudioKitProfile::LagosAfricanLive;
                 let (f1, f2, f3) = if agogo {
                     if variant == HitVariant::Soft {
                         (665.0, 998.0, 1680.0)
@@ -474,6 +550,7 @@ fn synthesize_studio_one_shot(
                 let s = lp_l * (-t * 20.0).exp() * 0.72;
                 (s, s)
             }
+            _ => (0.0, 0.0),
         };
         left[i] = sl;
         right[i] = sr_samp;
@@ -543,27 +620,41 @@ pub fn generate_studio_percussion_kit(
 
 fn match_filename_to_slot(stem_lower: &str) -> Option<(PercussionInstrument, HitVariant)> {
     let variant = if stem_lower.contains("special")
-        || stem_lower.contains("talking")
-        || stem_lower.contains("log")
         || stem_lower.contains("glide")
+        || stem_lower.contains("log")
+        || stem_lower.contains("splash")
+        || stem_lower.contains("cascara")
+        || stem_lower.contains("flam")
     {
         HitVariant::Special
     } else if stem_lower.contains("accent")
         || stem_lower.contains("open")
         || stem_lower.contains("slap")
+        || stem_lower.contains("crash")
+        || stem_lower.contains("high")
         || stem_lower.contains("rim")
     {
         HitVariant::Accent
     } else if stem_lower.contains("soft")
         || stem_lower.contains("ghost")
         || stem_lower.contains("low")
+        || stem_lower.contains("floor")
+        || stem_lower.contains("bass")
+        || stem_lower.contains("dun")
     {
         HitVariant::Soft
     } else {
         HitVariant::Standard
     };
 
-    let inst = if stem_lower.contains("kick") || stem_lower.contains("bd") {
+    let inst = if stem_lower.contains("sub_boom")
+        || stem_lower.contains("subboom")
+        || stem_lower.contains("subdrop")
+        || stem_lower.contains("808")
+        || stem_lower.contains("boom")
+    {
+        PercussionInstrument::SubBoom
+    } else if stem_lower.contains("kick") || stem_lower.contains("bd") {
         PercussionInstrument::Kick
     } else if stem_lower.contains("snare") || stem_lower.contains("cajon") {
         PercussionInstrument::Snare
@@ -573,21 +664,43 @@ fn match_filename_to_slot(stem_lower: &str) -> Option<(PercussionInstrument, Hit
         || stem_lower.contains("hat")
     {
         PercussionInstrument::HiHat
+    } else if stem_lower.contains("tom") {
+        PercussionInstrument::Toms
+    } else if stem_lower.contains("cymbal")
+        || stem_lower.contains("crash")
+        || stem_lower.contains("ride")
+        || stem_lower.contains("splash")
+    {
+        PercussionInstrument::Cymbals
+    } else if stem_lower.contains("gangan")
+        || stem_lower.contains("talking")
+        || stem_lower.contains("dundun")
+    {
+        PercussionInstrument::Gangan
+    } else if stem_lower.contains("djembe") {
+        PercussionInstrument::Djembe
+    } else if stem_lower.contains("sekere") || stem_lower.contains("shekere") {
+        PercussionInstrument::Sekere
+    } else if stem_lower.contains("bata") {
+        PercussionInstrument::Bata
+    } else if stem_lower.contains("omele") {
+        PercussionInstrument::Omele
+    } else if stem_lower.contains("steel") || stem_lower.contains("pan") {
+        PercussionInstrument::SteelDrum
+    } else if stem_lower.contains("timbale") {
+        PercussionInstrument::Timbales
+    } else if stem_lower.contains("maraca") {
+        PercussionInstrument::Maracas
     } else if stem_lower.contains("hand_drum")
         || stem_lower.contains("handdrum")
         || stem_lower.contains("conga")
-        || stem_lower.contains("djembe")
-        || stem_lower.contains("talking")
+        || stem_lower.contains("bongo")
         || stem_lower.contains("log_drum")
     {
         PercussionInstrument::HandDrums
     } else if stem_lower.contains("tambourine") || stem_lower.contains("tamb") {
         PercussionInstrument::Tambourine
-    } else if stem_lower.contains("shaker")
-        || stem_lower.contains("cabasa")
-        || stem_lower.contains("shekere")
-        || stem_lower.contains("maraca")
-    {
+    } else if stem_lower.contains("shaker") || stem_lower.contains("cabasa") {
         PercussionInstrument::Shaker
     } else if stem_lower.contains("clap") {
         PercussionInstrument::Claps
@@ -689,9 +802,13 @@ pub fn load_percussion_kit_from_dir(dir: &Path) -> Result<PercussionSampleKitDat
 
     let mut kit = PercussionSampleKitData::empty(kit_name);
     let mut loaded_any = false;
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let p = entry.path();
+    let mut paths: Vec<PathBuf> = fs::read_dir(dir)?
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    paths.sort();
+
+    for p in paths {
         let Some(ext) = p.extension().and_then(|e| e.to_str()) else {
             continue;
         };
@@ -717,7 +834,7 @@ pub fn load_percussion_kit_from_dir(dir: &Path) -> Result<PercussionSampleKitDat
             left.push(chunk[0]);
             right.push(chunk[1]);
         }
-        kit.set_slot(
+        kit.push_round_robin(
             inst,
             var,
             Arc::new(LoadedPercSample {
@@ -731,11 +848,179 @@ pub fn load_percussion_kit_from_dir(dir: &Path) -> Result<PercussionSampleKitDat
 
     if !loaded_any {
         return Err(AudioCoreError::Manifest(format!(
-            "No matching percussion samples (kick.wav, snare.wav, claps.wav, etc.) found in {}",
+            "No matching percussion samples (kick.wav, gangan.wav, djembe.wav, sekere.wav, etc.) found in {}",
             dir.display()
         )));
     }
     Ok(kit)
+}
+
+/// Decodes a single WAV/FLAC/MP3/OGG one-shot for per-instrument override playback.
+pub fn load_single_instrument_sample(path: &Path) -> Result<LoadedPercSample> {
+    if !path.exists() || !path.is_file() {
+        return Err(AudioCoreError::Manifest(format!(
+            "Sample file does not exist: {}",
+            path.display()
+        )));
+    }
+    let (interleaved, sr) = decode_audio_to_stereo(path)?;
+    let frames = interleaved.len() / 2;
+    let mut left = Vec::with_capacity(frames);
+    let mut right = Vec::with_capacity(frames);
+    for chunk in interleaved.chunks_exact(2) {
+        left.push(chunk[0]);
+        right.push(chunk[1]);
+    }
+    Ok(LoadedPercSample {
+        sample_rate: sr,
+        left,
+        right,
+    })
+}
+
+/// Imports a user folder of audio one-shots into `kits_root/<slug>/`, auto-classifying recognized filenames.
+pub fn import_percussion_sample_pack(
+    source_dir: &Path,
+    kit_name: &str,
+    kits_root: &Path,
+) -> Result<PercussionKitInfo> {
+    if !source_dir.exists() || !source_dir.is_dir() {
+        return Err(AudioCoreError::Manifest(format!(
+            "Source sample folder does not exist: {}",
+            source_dir.display()
+        )));
+    }
+    let display_name = if kit_name.trim().is_empty() {
+        source_dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Imported Sample Pack")
+            .to_string()
+    } else {
+        kit_name.trim().to_string()
+    };
+    let slug = sanitize_slug(&display_name, "imported-sample-pack");
+    let dest_dir = kits_root.join(&slug);
+    fs::create_dir_all(&dest_dir)?;
+
+    let mut sample_count = 0usize;
+    let mut covered = Vec::new();
+    let mut files: Vec<PathBuf> = fs::read_dir(source_dir)?
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    files.sort();
+
+    for p in files {
+        let Some(ext) = p.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        if !matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "wav" | "mp3" | "flac" | "ogg"
+        ) {
+            continue;
+        }
+        let stem = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if let Some((inst, _)) = match_filename_to_slot(&stem) {
+            if let Some(fname) = p.file_name() {
+                fs::copy(&p, dest_dir.join(fname))?;
+                sample_count += 1;
+                if !covered.contains(&inst) {
+                    covered.push(inst);
+                }
+            }
+        }
+    }
+
+    if sample_count == 0 {
+        return Err(AudioCoreError::Manifest(format!(
+            "No recognized percussion audio files found in {} (expected names containing kick, snare, gangan, djembe, sekere, steel, clap, tom, cymbal, etc.)",
+            source_dir.display()
+        )));
+    }
+
+    let meta = KitMetadataFile {
+        id: slug.clone(),
+        name: display_name.clone(),
+        profile: None,
+        sample_rate: KIT_SAMPLE_RATE,
+    };
+    let meta_json = serde_json::to_string_pretty(&meta)
+        .map_err(|e| AudioCoreError::Manifest(format!("Failed to serialize kit.json: {e}")))?;
+    fs::write(dest_dir.join("kit.json"), meta_json)?;
+
+    Ok(PercussionKitInfo {
+        id: slug,
+        name: display_name,
+        dir: dest_dir.to_string_lossy().to_string(),
+        sample_count,
+        instruments_covered: covered,
+    })
+}
+
+pub fn list_drum_loop_sessions(sessions_root: &Path) -> Vec<DrumLoopSessionPreset> {
+    let mut out = Vec::new();
+    let Ok(rd) = fs::read_dir(sessions_root) else {
+        return out;
+    };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        if let Ok(raw) = fs::read_to_string(&p) {
+            if let Ok(mut session) = serde_json::from_str::<DrumLoopSessionPreset>(&raw) {
+                session.sections = normalize_loop_sections(session.sections);
+                out.push(session);
+            }
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+pub fn save_drum_loop_session(
+    sessions_root: &Path,
+    mut session: DrumLoopSessionPreset,
+) -> Result<Vec<DrumLoopSessionPreset>> {
+    fs::create_dir_all(sessions_root)?;
+    let slug = sanitize_slug(&session.id, "drum-loop-session");
+    session.id = slug.clone();
+    if session.name.trim().is_empty() {
+        session.name = "Custom Drum Loop Session".to_string();
+    }
+    session.bpm = if session.bpm.is_finite() {
+        session.bpm.clamp(30.0, 260.0)
+    } else {
+        120.0
+    };
+    session.sections = normalize_loop_sections(session.sections);
+    let json = serde_json::to_string_pretty(&session)
+        .map_err(|e| AudioCoreError::Manifest(format!("Failed to serialize loop session: {e}")))?;
+    let target = sessions_root.join(format!("{slug}.json"));
+    let tmp = sessions_root.join(format!("{slug}.json.tmp"));
+    fs::write(&tmp, json)?;
+    fs::rename(&tmp, &target)?;
+    Ok(list_drum_loop_sessions(sessions_root))
+}
+
+pub fn delete_drum_loop_session(
+    sessions_root: &Path,
+    id: &str,
+) -> Result<Vec<DrumLoopSessionPreset>> {
+    let slug = sanitize_slug(id, "");
+    if !slug.is_empty() {
+        let target = sessions_root.join(format!("{slug}.json"));
+        if target.exists() {
+            fs::remove_file(target)?;
+        }
+    }
+    Ok(list_drum_loop_sessions(sessions_root))
 }
 
 pub fn list_percussion_loops(loops_root: &Path) -> Vec<CustomPercussionPattern> {
@@ -1001,9 +1286,79 @@ mod tests {
         assert_eq!(kits.len(), 1);
         let loaded = load_percussion_kit_from_dir(Path::new(&info.dir))
             .expect("Loading generated WAV kit should succeed");
-        assert!(loaded.resolve(PercussionInstrument::Kick, HitVariant::Standard).is_some());
-        assert!(loaded.resolve(PercussionInstrument::Claps, HitVariant::Standard).is_some());
-        assert!(loaded.resolve(PercussionInstrument::Tambourine, HitVariant::Accent).is_some());
+        assert!(loaded.resolve(PercussionInstrument::Kick, HitVariant::Standard, 0).is_some());
+        assert!(loaded.resolve(PercussionInstrument::Claps, HitVariant::Standard, 0).is_some());
+        assert!(loaded.resolve(PercussionInstrument::Gangan, HitVariant::Standard, 0).is_some());
+        assert!(loaded.resolve(PercussionInstrument::Djembe, HitVariant::Standard, 0).is_some());
+        assert!(loaded.resolve(PercussionInstrument::Sekere, HitVariant::Standard, 0).is_some());
+        assert!(loaded.resolve(PercussionInstrument::SteelDrum, HitVariant::Standard, 0).is_some());
+        assert!(loaded.resolve(PercussionInstrument::Tambourine, HitVariant::Accent, 0).is_some());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_import_sample_pack_round_robin_and_session_preset_crud() {
+        let tmp = std::env::temp_dir().join(format!(
+            "psalm_rr_session_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let src_dir = tmp.join("raw_samples");
+        let kits_root = tmp.join("kits");
+        let sessions_root = tmp.join("sessions");
+        fs::create_dir_all(&src_dir).unwrap();
+
+        // Write 2 distinct Gangan round-robin WAVs + Sekere + Steelpan WAV
+        write_stereo_wav_16(&src_dir.join("gangan_rr1.wav"), 44_100, &vec![0.4; 200], &vec![0.4; 200]).unwrap();
+        write_stereo_wav_16(&src_dir.join("gangan_rr2.wav"), 44_100, &vec![0.8; 200], &vec![0.8; 200]).unwrap();
+        write_stereo_wav_16(&src_dir.join("sekere_accent.wav"), 44_100, &vec![0.5; 200], &vec![0.5; 200]).unwrap();
+        write_stereo_wav_16(&src_dir.join("steel_pan.wav"), 44_100, &vec![0.6; 200], &vec![0.6; 200]).unwrap();
+
+        let imported = import_percussion_sample_pack(&src_dir, "Lagos Recording Pack", &kits_root)
+            .expect("Sample pack import should succeed");
+        assert_eq!(imported.sample_count, 4);
+        assert!(imported.instruments_covered.contains(&PercussionInstrument::Gangan));
+        assert!(imported.instruments_covered.contains(&PercussionInstrument::Sekere));
+        assert!(imported.instruments_covered.contains(&PercussionInstrument::SteelDrum));
+
+        let kit = load_percussion_kit_from_dir(Path::new(&imported.dir)).unwrap();
+        let rr0 = kit.resolve(PercussionInstrument::Gangan, HitVariant::Standard, 0).unwrap();
+        let rr1 = kit.resolve(PercussionInstrument::Gangan, HitVariant::Standard, 1).unwrap();
+        assert!(
+            (rr0.left[10] - rr1.left[10]).abs() > 0.2,
+            "Round-robin slots 0 and 1 must return distinct Gangan takes"
+        );
+
+        // DrumLoopSessionPreset save/list/delete roundtrip
+        let session = DrumLoopSessionPreset {
+            id: "sunday-alujo".into(),
+            name: "Sunday Alujo Session".into(),
+            style: PercussionStyle::AlujoPraise,
+            bpm: 132.0,
+            time_signature: [4, 4],
+            active_instruments: vec![
+                PercussionInstrument::Kick,
+                PercussionInstrument::Gangan,
+                PercussionInstrument::Sekere,
+                PercussionInstrument::Djembe,
+            ],
+            kit_dir: Some(imported.dir.clone()),
+            kit_name: Some(imported.name.clone()),
+            room_mix: 0.28,
+            loop_switch_timing: crate::percussion::LoopSwitchTiming::Instant,
+            loop_transition_accent: true,
+            channels: crate::percussion::default_percussion_channels(),
+            sections: crate::percussion::default_loop_sections(),
+        };
+        let saved = save_drum_loop_session(&sessions_root, session).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].name, "Sunday Alujo Session");
+        assert_eq!(saved[0].sections.len(), 4);
+
+        let after_del = delete_drum_loop_session(&sessions_root, "sunday-alujo").unwrap();
+        assert!(after_del.is_empty());
         let _ = fs::remove_dir_all(&tmp);
     }
 

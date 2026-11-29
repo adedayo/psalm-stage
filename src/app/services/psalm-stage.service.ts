@@ -8,7 +8,9 @@ import {
   type AudioAnalysisResult,
   type AudioDeviceInfo,
   type CustomPercussionPattern,
+  defaultLoopSections,
   defaultPercussionChannels,
+  type DrumLoopSessionPreset,
   type EngineCommand,
   type EngineSnapshot,
   type ExportLoopBundleRequest,
@@ -20,6 +22,7 @@ import {
   type InspectedSongBundle,
   type LibraryConfig,
   type LibrarySongEntry,
+  type LoopSectionDef,
   type MidiBinding,
   type MidiPortInfo,
   type MidiTarget,
@@ -45,7 +48,10 @@ import {
   type WorkbenchJobProgress,
   type YouTubeMetadata,
 } from '../models/engine.models';
-import { serializeSetlistManifest } from '../models/setlist.helpers';
+import {
+  buildPercussionLockFromSession,
+  serializeSetlistManifest,
+} from '../models/setlist.helpers';
 
 export function canonicalizeSourceRef(kind: 'youtube' | 'local_file', raw: string): string {
   const trimmed = raw.trim();
@@ -378,7 +384,14 @@ const DEMO_FALLBACK_SNAPSHOT: EngineSnapshot = {
   percussion_current_step: null,
   percussion_audition_playing: false,
   percussion_audition_bpm: 120,
+  percussion_audition_bpb: 4,
   percussion_channels: defaultPercussionChannels(),
+  active_slot_kind: 'SongBundle',
+  loop_sections: defaultLoopSections(),
+  active_loop_section_id: 'groove',
+  armed_loop_section_id: null,
+  loop_switch_timing: 'Instant',
+  loop_transition_accent: true,
   routing_mode: 'SplitLeftRight',
   device_name: 'Browser Preview (Run via Tauri for native audio)',
   device_sample_rate: 48000,
@@ -445,6 +458,7 @@ function loadInitialPreviewSnapshot(): EngineSnapshot {
 }
 
 export const PREVIEW_LOOPS_STORAGE_KEY = 'psalm-stage.preview-loops.v1';
+export const PREVIEW_SESSIONS_STORAGE_KEY = 'psalm-stage.preview-sessions.v1';
 
 function loadPreviewCustomLoops(): CustomPercussionPattern[] {
   if (
@@ -468,6 +482,33 @@ function persistPreviewCustomLoops(loops: CustomPercussionPattern[]): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
     window.localStorage.setItem(PREVIEW_LOOPS_STORAGE_KEY, JSON.stringify(loops));
+  } catch {
+    // Ignore quota errors gracefully.
+  }
+}
+
+function loadPreviewDrumLoopSessions(): DrumLoopSessionPreset[] {
+  if (
+    typeof window === 'undefined' ||
+    '__TAURI_INTERNALS__' in window ||
+    !window.localStorage
+  ) {
+    return [];
+  }
+  try {
+    const raw = window.localStorage.getItem(PREVIEW_SESSIONS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as DrumLoopSessionPreset[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistPreviewDrumLoopSessions(sessions: DrumLoopSessionPreset[]): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(PREVIEW_SESSIONS_STORAGE_KEY, JSON.stringify(sessions));
   } catch {
     // Ignore quota errors gracefully.
   }
@@ -553,6 +594,7 @@ export class PsalmStageService implements OnDestroy {
   readonly padPresets = signal<PadPreset[]>(PREVIEW_FACTORY_PAD_PRESETS);
   readonly percussionKits = signal<PercussionKitInfo[]>([]);
   readonly percussionLoops = signal<CustomPercussionPattern[]>(loadPreviewCustomLoops());
+  readonly drumLoopSessions = signal<DrumLoopSessionPreset[]>(loadPreviewDrumLoopSessions());
 
   // Optional Import & Stem Separation Workbench state
   readonly workbenchConfig = signal<WorkbenchConfig>({
@@ -810,6 +852,7 @@ export class PsalmStageService implements OnDestroy {
       void this.loadPadPresets();
       void this.loadPercussionKits();
       void this.loadPercussionLoops();
+      void this.loadDrumLoopSessions();
     } catch (err) {
       this.statusMessage.set(`Audio bridge error: ${String(err)}`);
     }
@@ -1137,6 +1180,7 @@ export class PsalmStageService implements OnDestroy {
     name: string;
     saveCurrent: boolean;
     saveAsCustomPath?: boolean;
+    sections?: SetlistSection[];
   }): Promise<boolean> {
     if (this.liveLockActive()) {
       this.statusMessage.set('Unlock Live Lock before creating a new setlist.');
@@ -1169,19 +1213,22 @@ export class PsalmStageService implements OnDestroy {
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '') || 'sunday-set';
+    const starterSections = (options.sections ?? []).map((s) => ({ ...s }));
     const freshManifest: SetlistManifest = {
       id: nextId,
       name: nextName,
-      sections: [],
+      sections: starterSections,
       items: [],
     };
     await this.sendCommand({ type: 'LoadSetlist', payload: freshManifest });
     this.activeSetlistPath.set(null);
     this.dismissExternalSyncNotice();
+    const sectionNote =
+      starterSections.length > 0 ? ` with ${starterSections.length} service sections` : '';
     this.statusMessage.set(
       savedLocation
-        ? `Saved "${cur.setlist_name}" and started fresh setlist "${nextName}".`
-        : `Started fresh setlist "${nextName}".`,
+        ? `Saved "${cur.setlist_name}" and started fresh setlist "${nextName}"${sectionNote}.`
+        : `Started fresh setlist "${nextName}"${sectionNote}.`,
     );
     return true;
   }
@@ -1348,22 +1395,26 @@ export class PsalmStageService implements OnDestroy {
     profile: StudioKitProfile,
   ): Promise<PercussionKitInfo | null> {
     if (!this.isTauriRuntime()) {
+      const profileMeta: Record<StudioKitProfile, { id: string; name: string }> = {
+        StudioPraise: { id: 'studio-praise-kit', name: 'Studio Praise Kit' },
+        MakossaLive: { id: 'makossa-live-kit', name: 'Makossa African Live Kit' },
+        LagosAfricanLive: {
+          id: 'lagos-african-live-kit',
+          name: 'Lagos African Live Kit (Gangan/Djembe/Sekere)',
+        },
+        AcousticCajon: { id: 'acoustic-cajon-kit', name: 'Acoustic Cajon & Worship Kit' },
+        IslandPraise: {
+          id: 'island-praise-kit',
+          name: 'Island Praise Kit (Steelpan & Timbales)',
+        },
+      };
+      const meta = profileMeta[profile] ?? profileMeta.StudioPraise;
       const mockKit: PercussionKitInfo = {
-        id: profile === 'MakossaLive' ? 'makossa-live-kit' : profile === 'AcousticCajon' ? 'acoustic-cajon-kit' : 'studio-praise-kit',
-        name: profile === 'MakossaLive' ? 'Makossa African Live Kit' : profile === 'AcousticCajon' ? 'Acoustic Cajon & Shakers Kit' : 'Studio Praise Kit',
-        dir: `~/Music/PsalmStage/PercussionKits/${profile}`,
-        sample_count: 28,
-        instruments_covered: [
-          'Kick',
-          'Snare',
-          'HiHat',
-          'HandDrums',
-          'Tambourine',
-          'Shaker',
-          'Claps',
-          'Clave',
-          'Bell',
-        ],
+        id: meta.id,
+        name: meta.name,
+        dir: `~/Music/PsalmStage/PercussionKits/${meta.id}`,
+        sample_count: 61,
+        instruments_covered: defaultPercussionChannels().map((c) => c.instrument),
       };
       this.percussionKits.update((list) => [
         ...list.filter((k) => k.id !== mockKit.id),
@@ -1379,6 +1430,135 @@ export class PsalmStageService implements OnDestroy {
     } catch (err) {
       this.statusMessage.set(`Generate percussion kit error: ${String(err)}`);
       return null;
+    }
+  }
+
+  async browseAudioSampleFile(): Promise<string | null> {
+    if (!this.isTauriRuntime()) {
+      return '/samples/custom_gangan_hit.wav';
+    }
+    try {
+      const selected = await open({
+        directory: false,
+        multiple: false,
+        title: 'Select Percussion One-Shot Sample (WAV / FLAC / MP3)',
+        filters: [{ name: 'Audio', extensions: ['wav', 'flac', 'mp3', 'ogg'] }],
+      });
+      return typeof selected === 'string' ? selected : null;
+    } catch (err) {
+      this.statusMessage.set(`Browse sample error: ${String(err)}`);
+      return null;
+    }
+  }
+
+  async browseSamplePackFolder(): Promise<string | null> {
+    if (!this.isTauriRuntime()) {
+      return '/samples/lagos-percussion-pack';
+    }
+    try {
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: 'Select Folder of Percussion WAV Samples to Import',
+      });
+      return typeof selected === 'string' ? selected : null;
+    } catch (err) {
+      this.statusMessage.set(`Browse sample pack error: ${String(err)}`);
+      return null;
+    }
+  }
+
+  async importPercussionSamplePack(
+    sourceDir: string,
+    kitName: string,
+  ): Promise<PercussionKitInfo | null> {
+    if (!this.isTauriRuntime()) {
+      const cleanName = kitName.trim() || 'Imported Sample Pack';
+      const id = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'imported-pack';
+      const mockKit: PercussionKitInfo = {
+        id,
+        name: cleanName,
+        dir: `~/Music/PsalmStage/PercussionKits/${id}`,
+        sample_count: 16,
+        instruments_covered: ['Kick', 'Snare', 'Gangan', 'Djembe', 'Sekere', 'Claps', 'SteelDrum'],
+      };
+      this.percussionKits.update((list) => [...list.filter((k) => k.id !== id), mockKit]);
+      this.statusMessage.set(`Imported ${mockKit.name} (${mockKit.sample_count} samples)`);
+      return mockKit;
+    }
+    try {
+      const info = await invoke<PercussionKitInfo>('import_percussion_sample_pack', {
+        sourceDir,
+        kitName,
+      });
+      await this.loadPercussionKits();
+      this.statusMessage.set(`Imported ${info.name} (${info.sample_count} samples)`);
+      return info;
+    } catch (err) {
+      this.statusMessage.set(`Import sample pack error: ${String(err)}`);
+      return null;
+    }
+  }
+
+  async loadDrumLoopSessions(): Promise<DrumLoopSessionPreset[]> {
+    if (!this.isTauriRuntime()) {
+      return this.drumLoopSessions();
+    }
+    try {
+      const sessions = await invoke<DrumLoopSessionPreset[]>('list_drum_loop_sessions');
+      this.drumLoopSessions.set(sessions);
+      return sessions;
+    } catch (err) {
+      this.statusMessage.set(`Load drum loop sessions error: ${String(err)}`);
+      return this.drumLoopSessions();
+    }
+  }
+
+  async saveDrumLoopSession(
+    session: DrumLoopSessionPreset,
+  ): Promise<DrumLoopSessionPreset[]> {
+    if (!this.isTauriRuntime()) {
+      const id =
+        session.id.trim() ||
+        session.name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '') ||
+        `session-${Date.now().toString().slice(-4)}`;
+      const saved: DrumLoopSessionPreset = { ...session, id };
+      this.drumLoopSessions.update((list) => {
+        const next = [...list.filter((s) => s.id !== id), saved];
+        persistPreviewDrumLoopSessions(next);
+        return next;
+      });
+      return this.drumLoopSessions();
+    }
+    try {
+      const next = await invoke<DrumLoopSessionPreset[]>('save_drum_loop_session', { session });
+      this.drumLoopSessions.set(next);
+      return next;
+    } catch (err) {
+      this.statusMessage.set(`Save drum loop session error: ${String(err)}`);
+      return this.drumLoopSessions();
+    }
+  }
+
+  async deleteDrumLoopSession(id: string): Promise<DrumLoopSessionPreset[]> {
+    if (!this.isTauriRuntime()) {
+      this.drumLoopSessions.update((list) => {
+        const next = list.filter((s) => s.id !== id);
+        persistPreviewDrumLoopSessions(next);
+        return next;
+      });
+      return this.drumLoopSessions();
+    }
+    try {
+      const next = await invoke<DrumLoopSessionPreset[]>('delete_drum_loop_session', { id });
+      this.drumLoopSessions.set(next);
+      return next;
+    } catch (err) {
+      this.statusMessage.set(`Delete drum loop session error: ${String(err)}`);
+      return this.drumLoopSessions();
     }
   }
 
@@ -1451,13 +1631,94 @@ export class PsalmStageService implements OnDestroy {
   ): Promise<CustomPercussionPattern> {
     if (!this.isTauriRuntime()) {
       const isCompound = style === 'Woro' || style === 'Worship68';
+      if (style === 'AlujoPraise') {
+        return {
+          id,
+          name,
+          steps_per_bar: 16,
+          bars_in_cycle: 1,
+          swing: 0.05,
+          is_compound: false,
+          time_signature: [4, 4],
+          hits: [
+            { step: 0, instrument: 'Kick', velocity: 0.9, variant: 'Standard', min_intensity: 'Low' },
+            { step: 8, instrument: 'Kick', velocity: 0.86, variant: 'Standard', min_intensity: 'Low' },
+            { step: 0, instrument: 'Sekere', velocity: 0.84, variant: 'Accent', min_intensity: 'Low' },
+            { step: 4, instrument: 'Sekere', velocity: 0.78, variant: 'Accent', min_intensity: 'Low' },
+            { step: 8, instrument: 'Sekere', velocity: 0.84, variant: 'Accent', min_intensity: 'Low' },
+            { step: 12, instrument: 'Sekere', velocity: 0.78, variant: 'Accent', min_intensity: 'Low' },
+            { step: 0, instrument: 'Gangan', velocity: 0.86, variant: 'Standard', min_intensity: 'Medium' },
+            { step: 3, instrument: 'Gangan', velocity: 0.8, variant: 'Accent', min_intensity: 'Medium' },
+            { step: 10, instrument: 'Gangan', velocity: 0.84, variant: 'Special', min_intensity: 'Medium' },
+            { step: 4, instrument: 'Djembe', velocity: 0.84, variant: 'Accent', min_intensity: 'Medium' },
+            { step: 12, instrument: 'Djembe', velocity: 0.86, variant: 'Accent', min_intensity: 'Medium' },
+            { step: 4, instrument: 'Claps', velocity: 0.88, variant: 'Standard', min_intensity: 'Medium' },
+            { step: 12, instrument: 'Claps', velocity: 0.9, variant: 'Accent', min_intensity: 'Medium' },
+            { step: 0, instrument: 'Bell', velocity: 0.82, variant: 'Accent', min_intensity: 'High' },
+            { step: 6, instrument: 'Bell', velocity: 0.8, variant: 'Accent', min_intensity: 'High' },
+            { step: 12, instrument: 'Bell', velocity: 0.82, variant: 'Accent', min_intensity: 'High' },
+          ],
+        };
+      }
+      if (style === 'IslandCalypso') {
+        return {
+          id,
+          name,
+          steps_per_bar: 16,
+          bars_in_cycle: 1,
+          swing: 0.04,
+          is_compound: false,
+          time_signature: [4, 4],
+          hits: [
+            { step: 0, instrument: 'Kick', velocity: 0.86, variant: 'Standard', min_intensity: 'Low' },
+            { step: 6, instrument: 'Kick', velocity: 0.74, variant: 'Soft', min_intensity: 'Low' },
+            { step: 8, instrument: 'Kick', velocity: 0.84, variant: 'Standard', min_intensity: 'Low' },
+            { step: 0, instrument: 'SteelDrum', velocity: 0.84, variant: 'Standard', min_intensity: 'Medium' },
+            { step: 3, instrument: 'SteelDrum', velocity: 0.78, variant: 'Accent', min_intensity: 'Medium' },
+            { step: 6, instrument: 'SteelDrum', velocity: 0.8, variant: 'Special', min_intensity: 'Medium' },
+            { step: 12, instrument: 'SteelDrum', velocity: 0.82, variant: 'Soft', min_intensity: 'Medium' },
+            { step: 0, instrument: 'Maracas', velocity: 0.68, variant: 'Accent', min_intensity: 'Low' },
+            { step: 4, instrument: 'Maracas', velocity: 0.66, variant: 'Accent', min_intensity: 'Low' },
+            { step: 8, instrument: 'Maracas', velocity: 0.68, variant: 'Accent', min_intensity: 'Low' },
+            { step: 12, instrument: 'Maracas', velocity: 0.66, variant: 'Accent', min_intensity: 'Low' },
+            { step: 14, instrument: 'Timbales', velocity: 0.82, variant: 'Accent', min_intensity: 'High' },
+          ],
+        };
+      }
+      if (style === 'WorshipBuildBallad') {
+        return {
+          id,
+          name,
+          steps_per_bar: 16,
+          bars_in_cycle: 1,
+          swing: 0.0,
+          is_compound: false,
+          time_signature: [4, 4],
+          hits: [
+            { step: 0, instrument: 'Kick', velocity: 0.8, variant: 'Soft', min_intensity: 'Low' },
+            { step: 8, instrument: 'Kick', velocity: 0.76, variant: 'Soft', min_intensity: 'Low' },
+            { step: 4, instrument: 'Snare', velocity: 0.72, variant: 'Soft', min_intensity: 'Low' },
+            { step: 12, instrument: 'Snare', velocity: 0.76, variant: 'Soft', min_intensity: 'Low' },
+            { step: 0, instrument: 'Toms', velocity: 0.78, variant: 'Soft', min_intensity: 'Medium' },
+            { step: 4, instrument: 'Toms', velocity: 0.72, variant: 'Soft', min_intensity: 'Medium' },
+            { step: 8, instrument: 'Toms', velocity: 0.78, variant: 'Soft', min_intensity: 'Medium' },
+            { step: 12, instrument: 'Toms', velocity: 0.74, variant: 'Standard', min_intensity: 'Medium' },
+            { step: 0, instrument: 'SubBoom', velocity: 0.86, variant: 'Standard', min_intensity: 'High' },
+            { step: 0, instrument: 'Cymbals', velocity: 0.74, variant: 'Accent', min_intensity: 'High' },
+            { step: 4, instrument: 'Cymbals', velocity: 0.6, variant: 'Standard', min_intensity: 'High' },
+            { step: 8, instrument: 'Cymbals', velocity: 0.62, variant: 'Standard', min_intensity: 'High' },
+            { step: 12, instrument: 'Cymbals', velocity: 0.6, variant: 'Standard', min_intensity: 'High' },
+          ],
+        };
+      }
       return {
         id,
         name,
-        steps_per_bar: isCompound ? 12 : 16,
+        steps_per_bar: style === 'Woro' ? 24 : style === 'Worship68' ? 12 : 16,
         bars_in_cycle: 1,
         swing: style === 'Makossa' ? 0.03 : 0.0,
         is_compound: isCompound,
+        time_signature: style === 'Woro' ? [12, 8] : style === 'Worship68' ? [6, 8] : [4, 4],
         hits: [
           { step: 0, instrument: 'Kick', velocity: 0.92, variant: 'Standard', min_intensity: 'Low' },
           { step: 4, instrument: 'Snare', velocity: 0.85, variant: 'Standard', min_intensity: 'Medium' },
@@ -2068,10 +2329,80 @@ export class PsalmStageService implements OnDestroy {
           return { ...cur, continue_until_stopped: command.payload };
         case 'SetQuantizeMode':
           return { ...cur, quantize_mode: command.payload };
-        case 'QueueSectionById':
+        case 'QueueSectionById': {
+          if (cur.active_slot_kind === 'PercussionGroove') {
+            return this.applyPreviewLoopSectionSelect(cur, (s) => s.id === command.payload);
+          }
           return cur.is_playing
             ? { ...cur, armed_section_id: command.payload }
             : { ...cur, active_section_id: command.payload };
+        }
+        case 'QueueSectionBySlot': {
+          if (cur.active_slot_kind === 'PercussionGroove') {
+            return this.applyPreviewLoopSectionSelect(cur, (_s, idx) => idx === command.payload);
+          }
+          const sec = cur.sections[command.payload];
+          if (!sec) return cur;
+          return cur.is_playing
+            ? { ...cur, armed_section_id: sec.id }
+            : { ...cur, active_section_id: sec.id };
+        }
+        case 'SelectLoopSectionById':
+          return this.applyPreviewLoopSectionSelect(cur, (s) => s.id === command.payload);
+        case 'SelectLoopSectionBySlot':
+          return this.applyPreviewLoopSectionSelect(cur, (_s, idx) => idx === command.payload);
+        case 'SelectLoopSectionByName': {
+          const needle = command.payload.trim().toLowerCase();
+          return this.applyPreviewLoopSectionSelect(cur, (s) =>
+            s.name.toLowerCase().includes(needle),
+          );
+        }
+        case 'NextLoopSection':
+        case 'PrevLoopSection': {
+          const delta = command.type === 'NextLoopSection' ? 1 : -1;
+          const baseId = cur.armed_loop_section_id ?? cur.active_loop_section_id;
+          const curIdx = Math.max(
+            0,
+            cur.loop_sections.findIndex((s) => s.id === baseId),
+          );
+          const nextIdx = Math.max(
+            0,
+            Math.min(cur.loop_sections.length - 1, curIdx + delta),
+          );
+          return this.applyPreviewLoopSectionSelect(cur, (_s, idx) => idx === nextIdx);
+        }
+        case 'SetLoopSwitchTiming': {
+          const timing = command.payload;
+          if (timing === 'Instant' && cur.armed_loop_section_id) {
+            const target = cur.loop_sections.find((s) => s.id === cur.armed_loop_section_id);
+            return {
+              ...cur,
+              loop_switch_timing: timing,
+              active_loop_section_id: cur.armed_loop_section_id,
+              armed_loop_section_id: null,
+              percussion_intensity: target?.intensity ?? cur.percussion_intensity,
+            };
+          }
+          return { ...cur, loop_switch_timing: timing };
+        }
+        case 'SetLoopTransitionAccent':
+          return { ...cur, loop_transition_accent: command.payload };
+        case 'SetLoopSections': {
+          const nextSections =
+            command.payload.length > 0 ? command.payload.slice(0, 9) : defaultLoopSections();
+          const activeStillExists = nextSections.some((s) => s.id === cur.active_loop_section_id);
+          const nextActive = activeStillExists
+            ? cur.active_loop_section_id
+            : (nextSections[0]?.id ?? null);
+          return {
+            ...cur,
+            loop_sections: nextSections,
+            active_loop_section_id: nextActive,
+            armed_loop_section_id: nextSections.some((s) => s.id === cur.armed_loop_section_id)
+              ? cur.armed_loop_section_id
+              : null,
+          };
+        }
         case 'AdjustKeyShift':
           return {
             ...cur,
@@ -2376,9 +2707,17 @@ export class PsalmStageService implements OnDestroy {
           } else {
             nextItems.push(newItem);
           }
+          const indexedItems = nextItems.map((it, idx) => ({ ...it, slot: idx }));
+          if (cur.active_setlist_slot === null && indexedItems.length === 1) {
+            return this.applyPreviewSlotTransition(
+              { ...cur, setlist_items: indexedItems },
+              0,
+              indexedItems[0],
+            );
+          }
           return {
             ...cur,
-            setlist_items: nextItems.map((it, idx) => ({ ...it, slot: idx })),
+            setlist_items: indexedItems,
             active_setlist_slot: cur.active_setlist_slot ?? 0,
           };
         }
@@ -2442,61 +2781,98 @@ export class PsalmStageService implements OnDestroy {
           };
         }
         case 'UpdateSetlistSlotConfig': {
+          const p = command.payload;
           const nextItems = cur.setlist_items.map((item, i) => {
-            if (i !== command.payload.slot) return item;
+            if (i !== p.slot) return item;
+            const nextTitle =
+              p.title !== undefined && p.title !== null && p.title.trim()
+                ? p.title.trim()
+                : item.title;
+            const origKeyInput =
+              p.original_key !== undefined && p.original_key !== null && p.original_key.trim()
+                ? p.original_key.trim()
+                : null;
+            const nextOrigKey = origKeyInput ?? item.original_key;
             const nextShift =
-              command.payload.key_shift_semitones !== undefined &&
-              command.payload.key_shift_semitones !== null
-                ? Math.max(-12, Math.min(12, command.payload.key_shift_semitones))
-                : item.key_shift_semitones;
+              p.key_shift_semitones !== undefined && p.key_shift_semitones !== null
+                ? Math.max(-12, Math.min(12, p.key_shift_semitones))
+                : origKeyInput
+                  ? 0
+                  : item.key_shift_semitones;
             const nextBpmOverride =
-              command.payload.bpm_override !== undefined
-                ? command.payload.bpm_override
-                : item.bpm_override;
-            const nextClickMode =
-              command.payload.click_mode !== undefined
-                ? command.payload.click_mode
-                : item.click_mode;
+              p.bpm_override !== undefined ? p.bpm_override : item.bpm_override;
+            const nextClickMode = p.click_mode !== undefined ? p.click_mode : item.click_mode;
             const nextSectionId =
-              command.payload.section_id !== undefined
-                ? command.payload.section_id
-                : (item.section_id ?? null);
+              p.section_id !== undefined ? p.section_id : (item.section_id ?? null);
+            const nextTimeSig =
+              p.time_signature !== undefined && p.time_signature !== null
+                ? ([
+                    Math.max(1, Math.min(16, p.time_signature[0])),
+                    Math.max(1, Math.min(16, p.time_signature[1])),
+                  ] as [number, number])
+                : (item.time_signature ?? null);
             const nextPercLock =
-              command.payload.percussion_lock !== undefined
-                ? command.payload.percussion_lock
-                : (item.percussion_lock ?? null);
+              p.percussion_lock !== undefined ? p.percussion_lock : (item.percussion_lock ?? null);
             return {
               ...item,
+              title: nextTitle,
+              original_key: nextOrigKey,
               key_shift_semitones: nextShift,
-              effective_key: transposeKeyName(item.original_key, nextShift),
+              effective_key: transposeKeyName(nextOrigKey, nextShift),
               bpm_override: nextBpmOverride,
               effective_bpm: nextBpmOverride ?? item.base_bpm,
-              transition_mode: command.payload.transition_mode ?? item.transition_mode,
-              crossfade_sec: command.payload.crossfade_sec ?? item.crossfade_sec,
-              ambient_pad_enabled:
-                command.payload.ambient_pad_enabled ?? item.ambient_pad_enabled,
+              transition_mode: p.transition_mode ?? item.transition_mode,
+              crossfade_sec: p.crossfade_sec ?? item.crossfade_sec,
+              ambient_pad_enabled: p.ambient_pad_enabled ?? item.ambient_pad_enabled,
               pad_key_override:
-                command.payload.pad_key_override !== undefined
-                  ? command.payload.pad_key_override
-                  : item.pad_key_override,
-              pad_lock:
-                command.payload.pad_lock !== undefined ? command.payload.pad_lock : item.pad_lock,
+                p.pad_key_override !== undefined ? p.pad_key_override : item.pad_key_override,
+              pad_lock: p.pad_lock !== undefined ? p.pad_lock : item.pad_lock,
               click_mode: nextClickMode,
               effective_click_mode: nextClickMode ?? 'AlwaysOn',
               section_id: nextSectionId,
+              time_signature: nextTimeSig,
               percussion_lock: nextPercLock,
             };
           });
           const activeUpdated =
-            cur.active_setlist_slot === command.payload.slot
-              ? nextItems[command.payload.slot]
-              : undefined;
+            cur.active_setlist_slot === p.slot ? nextItems[p.slot] : undefined;
           const nextClickMode = activeUpdated?.effective_click_mode ?? cur.click_mode;
           const nextBpm = activeUpdated?.effective_bpm ?? cur.current_bpm;
           const activePerc = activeUpdated?.percussion_lock;
+          const nextKey = activeUpdated?.effective_key ?? cur.current_key;
+          const nextPadKey =
+            activeUpdated && cur.pad_follow_song_key && !activeUpdated.pad_key_override
+              ? nextKey
+              : cur.pad_key;
+          const nextPadIsMinor =
+            nextPadKey.toLowerCase().endsWith('m') && !nextPadKey.toLowerCase().endsWith('maj');
+          const nextLoopSections =
+            activeUpdated !== undefined && activePerc?.loop_sections && activePerc.loop_sections.length > 0
+              ? activePerc.loop_sections.map((s) => ({
+                  ...s,
+                  muted_instruments: [...(s.muted_instruments ?? [])],
+                }))
+              : cur.loop_sections;
+          const nextActiveLoopSectionId =
+            activeUpdated !== undefined && activePerc
+              ? activePerc.active_loop_section_id &&
+                nextLoopSections.some((s) => s.id === activePerc.active_loop_section_id)
+                ? activePerc.active_loop_section_id
+                : (nextLoopSections[0]?.id ?? cur.active_loop_section_id)
+              : cur.active_loop_section_id;
           return {
             ...cur,
             setlist_items: nextItems,
+            ...(activeUpdated
+              ? {
+                  song_title: activeUpdated.title,
+                  original_key: activeUpdated.original_key,
+                  current_key: nextKey,
+                  pad_key: nextPadKey,
+                  pad_is_minor: nextPadIsMinor,
+                  beats_per_bar: activeUpdated.time_signature?.[0] ?? cur.beats_per_bar,
+                }
+              : {}),
             current_bpm: nextBpm,
             percussion_audition_bpm: Math.max(40, Math.min(240, nextBpm)),
             click_mode: nextClickMode,
@@ -2507,7 +2883,20 @@ export class PsalmStageService implements OnDestroy {
                   percussion_mode: activePerc.mode,
                   percussion_style: activePerc.style,
                   percussion_intensity: activePerc.intensity,
+                  percussion_room_mix: activePerc.room_mix ?? cur.percussion_room_mix,
+                  percussion_kit_name: activePerc.kit_name ?? null,
+                  percussion_kit_dir: activePerc.kit_dir ?? null,
                   percussion_custom_pattern: activePerc.custom_pattern ?? null,
+                  percussion_channels:
+                    activePerc.channels?.length > 0
+                      ? activePerc.channels.map((c) => ({ ...c }))
+                      : cur.percussion_channels,
+                  loop_sections: nextLoopSections,
+                  active_loop_section_id: nextActiveLoopSectionId,
+                  armed_loop_section_id: null,
+                  loop_switch_timing: activePerc.loop_switch_timing ?? cur.loop_switch_timing,
+                  loop_transition_accent:
+                    activePerc.loop_transition_accent ?? cur.loop_transition_accent,
                 }
               : {}),
           };
@@ -2527,7 +2916,26 @@ export class PsalmStageService implements OnDestroy {
             const nextBpmOverride = p.bpm_override !== undefined ? p.bpm_override : item.bpm_override;
             const nextClickMode = p.click_mode !== undefined ? p.click_mode : item.click_mode;
             let nextPercLock: PercussionLockConfig | null | undefined = item.percussion_lock ?? null;
-            if (
+            if (p.percussion_drum_session) {
+              const built = buildPercussionLockFromSession(
+                p.percussion_drum_session,
+                nextPercLock?.active_loop_section_id ?? null,
+                {
+                  gain: nextPercLock?.gain ?? cur.percussion_gain,
+                  iem_send: nextPercLock?.iem_send ?? cur.percussion_iem_send,
+                  follow_sections: nextPercLock?.follow_sections ?? cur.percussion_follow_sections,
+                },
+              );
+              nextPercLock = {
+                ...built,
+                mode:
+                  p.percussion_mode ??
+                  (nextPercLock && nextPercLock.mode !== 'Off'
+                    ? nextPercLock.mode
+                    : 'PercussionOnly'),
+                intensity: p.percussion_intensity ?? built.intensity,
+              };
+            } else if (
               p.percussion_mode !== undefined ||
               p.percussion_style !== undefined ||
               p.percussion_intensity !== undefined ||
@@ -2560,12 +2968,19 @@ export class PsalmStageService implements OnDestroy {
               ) {
                 nextMode = 'PercussionOnly';
               }
+              const clearSession =
+                p.percussion_style !== undefined || p.percussion_custom_pattern !== undefined;
+              const nextLoopSections = clearSession
+                ? (base.loop_sections ?? []).map((sec) => ({ ...sec, custom_pattern: null }))
+                : base.loop_sections;
               nextPercLock = {
                 ...base,
                 mode: nextMode,
                 style: p.percussion_style ?? base.style,
                 intensity: p.percussion_intensity ?? base.intensity,
                 custom_pattern: nextCustom,
+                ...(nextLoopSections ? { loop_sections: nextLoopSections } : {}),
+                ...(clearSession ? { loop_session_id: null, loop_session_name: null } : {}),
               };
             }
             return {
@@ -2602,8 +3017,28 @@ export class PsalmStageService implements OnDestroy {
                         percussion_mode: activeItem.percussion_lock.mode,
                         percussion_style: activeItem.percussion_lock.style,
                         percussion_intensity: activeItem.percussion_lock.intensity,
+                        percussion_room_mix:
+                          activeItem.percussion_lock.room_mix ?? cur.percussion_room_mix,
+                        percussion_kit_name: activeItem.percussion_lock.kit_name ?? null,
+                        percussion_kit_dir: activeItem.percussion_lock.kit_dir ?? null,
                         percussion_custom_pattern:
                           activeItem.percussion_lock.custom_pattern ?? null,
+                        percussion_channels:
+                          activeItem.percussion_lock.channels?.length > 0
+                            ? activeItem.percussion_lock.channels.map((c) => ({ ...c }))
+                            : cur.percussion_channels,
+                        loop_sections:
+                          activeItem.percussion_lock.loop_sections?.length
+                            ? activeItem.percussion_lock.loop_sections
+                            : cur.loop_sections,
+                        active_loop_section_id:
+                          activeItem.percussion_lock.active_loop_section_id ??
+                          cur.active_loop_section_id,
+                        loop_switch_timing:
+                          activeItem.percussion_lock.loop_switch_timing ?? cur.loop_switch_timing,
+                        loop_transition_accent:
+                          activeItem.percussion_lock.loop_transition_accent ??
+                          cur.loop_transition_accent,
                       }
                     : {}),
                 }
@@ -2649,22 +3084,80 @@ export class PsalmStageService implements OnDestroy {
         case 'AddStandaloneSetlistSlot': {
           const p = command.payload;
           const cleanTitle =
-            p.title.trim() || (p.slot_kind === 'PadOnly' ? 'Pad Underscore' : 'Percussion Groove');
-          const percLock: PercussionLockConfig | null =
-            p.slot_kind === 'PercussionGroove'
-              ? {
-                  mode: 'PercussionOnly',
-                  style:
-                    p.time_signature[0] === 6 || p.time_signature[0] === 12
-                      ? 'Worship68'
-                      : 'Worship44',
-                  intensity: 'Medium',
-                  gain: cur.percussion_gain,
-                  iem_send: cur.percussion_iem_send,
-                  follow_sections: true,
-                  channels: defaultPercussionChannels(),
-                }
-              : null;
+            p.title.trim() || (p.slot_kind === 'PadOnly' ? 'Pad Underscore' : 'Drum Loop Session');
+          let percLock: PercussionLockConfig | null = null;
+          if (p.slot_kind === 'PercussionGroove') {
+            if (p.percussion_lock) {
+              const sections =
+                p.percussion_lock.loop_sections && p.percussion_lock.loop_sections.length > 0
+                  ? p.percussion_lock.loop_sections.map((s) => ({
+                      ...s,
+                      muted_instruments: [...(s.muted_instruments ?? [])],
+                      custom_pattern: s.custom_pattern
+                        ? {
+                            ...s.custom_pattern,
+                            hits: s.custom_pattern.hits.map((h) => ({ ...h })),
+                          }
+                        : null,
+                    }))
+                  : defaultLoopSections();
+              const startId =
+                p.starting_loop_section_id &&
+                sections.some((s) => s.id === p.starting_loop_section_id)
+                  ? p.starting_loop_section_id
+                  : p.percussion_lock.active_loop_section_id &&
+                      sections.some((s) => s.id === p.percussion_lock!.active_loop_section_id)
+                    ? p.percussion_lock.active_loop_section_id
+                    : (sections[0]?.id ?? null);
+              const startIntensity: GrooveIntensity =
+                sections.find((s) => s.id === startId)?.intensity ??
+                p.percussion_lock.intensity ??
+                'Medium';
+              percLock = {
+                ...p.percussion_lock,
+                mode:
+                  p.percussion_lock.mode === 'Off' ? 'PercussionOnly' : p.percussion_lock.mode,
+                intensity: startIntensity,
+                channels:
+                  p.percussion_lock.channels && p.percussion_lock.channels.length > 0
+                    ? p.percussion_lock.channels.map((c) => ({ ...c }))
+                    : defaultPercussionChannels(),
+                loop_sections: sections,
+                active_loop_section_id: startId,
+              };
+            } else {
+              const defaultStyle: PercussionStyle =
+                p.percussion_style ??
+                (p.time_signature[0] === 6 || p.time_signature[0] === 12
+                  ? 'Worship68'
+                  : 'Worship44');
+              const sections = defaultLoopSections();
+              const startId =
+                p.starting_loop_section_id &&
+                sections.some((s) => s.id === p.starting_loop_section_id)
+                  ? p.starting_loop_section_id
+                  : defaultStyle === 'Worship44' ||
+                      defaultStyle === 'Worship68' ||
+                      defaultStyle === 'AcousticCajon'
+                    ? 'quiet'
+                    : 'groove';
+              const startIntensity: GrooveIntensity =
+                sections.find((s) => s.id === startId)?.intensity ?? 'Medium';
+              percLock = {
+                mode: 'PercussionOnly',
+                style: defaultStyle,
+                intensity: startIntensity,
+                gain: cur.percussion_gain,
+                iem_send: cur.percussion_iem_send,
+                follow_sections: true,
+                channels: defaultPercussionChannels(),
+                loop_sections: sections,
+                active_loop_section_id: startId,
+                loop_switch_timing: 'Instant',
+                loop_transition_accent: true,
+              };
+            }
+          }
           const newItem = {
             slot: cur.setlist_items.length,
             song_id: `slot-${Date.now()}`,
@@ -2678,7 +3171,7 @@ export class PsalmStageService implements OnDestroy {
             bpm_override: null,
             transition_mode: 'Manual' as const,
             crossfade_sec: 2.0,
-            ambient_pad_enabled: p.slot_kind === 'PadOnly',
+            ambient_pad_enabled: p.ambient_pad_enabled ?? p.slot_kind === 'PadOnly',
             pad_key_override: null,
             pad_lock: null,
             click_mode: p.slot_kind === 'PadOnly' ? ('Off' as const) : null,
@@ -2697,18 +3190,70 @@ export class PsalmStageService implements OnDestroy {
           } else {
             nextItems.push(newItem);
           }
+          const indexedItems = nextItems.map((it, idx) => ({ ...it, slot: idx }));
+          if (cur.active_setlist_slot === null && indexedItems.length === 1) {
+            return this.applyPreviewSlotTransition(
+              { ...cur, setlist_items: indexedItems },
+              0,
+              indexedItems[0],
+            );
+          }
           return {
             ...cur,
-            setlist_items: nextItems.map((it, idx) => ({ ...it, slot: idx })),
+            setlist_items: indexedItems,
             active_setlist_slot: cur.active_setlist_slot ?? 0,
           };
         }
         case 'SetPercussionMode':
           return { ...cur, percussion_mode: command.payload };
-        case 'SetPercussionStyle':
-          return { ...cur, percussion_style: command.payload, percussion_custom_pattern: null };
-        case 'SetPercussionIntensity':
-          return { ...cur, percussion_intensity: command.payload };
+        case 'SetPercussionStyle': {
+          const clearedLoopSections = cur.loop_sections.map((sec) => ({
+            ...sec,
+            custom_pattern: null,
+          }));
+          const activeSlot = cur.active_setlist_slot;
+          const nextItems =
+            activeSlot !== null
+              ? cur.setlist_items.map((it, idx) =>
+                  idx === activeSlot && it.percussion_lock
+                    ? {
+                        ...it,
+                        percussion_lock: {
+                          ...it.percussion_lock,
+                          style: command.payload,
+                          custom_pattern: null,
+                          loop_sections: clearedLoopSections,
+                          loop_session_id: null,
+                          loop_session_name: null,
+                        },
+                      }
+                    : it,
+                )
+              : cur.setlist_items;
+          return {
+            ...cur,
+            setlist_items: nextItems,
+            percussion_style: command.payload,
+            percussion_custom_pattern: null,
+            loop_sections: clearedLoopSections,
+          };
+        }
+        case 'SetPercussionIntensity': {
+          const lvl = command.payload;
+          let nextLoopSecId = cur.active_loop_section_id;
+          if (cur.active_slot_kind === 'PercussionGroove') {
+            const matched =
+              lvl === 'High'
+                ? [...cur.loop_sections].reverse().find((s) => s.intensity === 'High')
+                : cur.loop_sections.find((s) => s.intensity === lvl);
+            if (matched) nextLoopSecId = matched.id;
+          }
+          return {
+            ...cur,
+            percussion_intensity: lvl,
+            active_loop_section_id: nextLoopSecId,
+          };
+        }
         case 'SetPercussionFollowSections':
           return { ...cur, percussion_follow_sections: command.payload };
         case 'SetPercussionGain':
@@ -2726,6 +3271,50 @@ export class PsalmStageService implements OnDestroy {
             ...cur,
             percussion_kit_dir: kitDir,
             percussion_kit_name: kit?.name ?? (kitDir ? 'Custom Kit' : null),
+          };
+        }
+        case 'SetLoopSessionActive':
+          return cur;
+        case 'ApplyDrumLoopSession': {
+          const s = command.payload;
+          const nextSections = s.sections.length > 0 ? s.sections.slice(0, 9) : defaultLoopSections();
+          const appliedLock = buildPercussionLockFromSession(s, nextSections[0]?.id ?? null, {
+            gain: cur.percussion_gain,
+            iem_send: cur.percussion_iem_send,
+            follow_sections: cur.percussion_follow_sections,
+          });
+          const activeSlot = cur.active_setlist_slot;
+          const nextItems =
+            activeSlot !== null
+              ? cur.setlist_items.map((it, idx) =>
+                  idx === activeSlot ? { ...it, percussion_lock: appliedLock } : it,
+                )
+              : cur.setlist_items;
+          return {
+            ...cur,
+            setlist_items: nextItems,
+            percussion_mode: cur.percussion_mode === 'Off' ? 'PercussionOnly' : cur.percussion_mode,
+            percussion_style: s.style,
+            percussion_custom_pattern: null,
+            percussion_room_mix: s.room_mix,
+            percussion_kit_dir: s.kit_dir ?? null,
+            percussion_kit_name: s.kit_name ?? null,
+            percussion_channels:
+              s.channels.length > 0 ? s.channels.map((c) => ({ ...c })) : cur.percussion_channels,
+            loop_sections: nextSections,
+            active_loop_section_id: nextSections[0]?.id ?? null,
+            armed_loop_section_id: null,
+            loop_switch_timing: s.loop_switch_timing,
+            loop_transition_accent: s.loop_transition_accent,
+          };
+        }
+        case 'LoadPercussionInstrumentSample': {
+          const { instrument, path } = command.payload;
+          return {
+            ...cur,
+            percussion_channels: cur.percussion_channels.map((ch) =>
+              ch.instrument === instrument ? { ...ch, sample_path: path } : ch,
+            ),
           };
         }
         case 'TriggerPercussionPreview':
@@ -2749,6 +3338,16 @@ export class PsalmStageService implements OnDestroy {
                       command.payload.pan !== undefined && command.payload.pan !== null
                         ? Math.max(-1, Math.min(1, command.payload.pan))
                         : ch.pan,
+                    tune_semitones:
+                      command.payload.tune_semitones !== undefined &&
+                      command.payload.tune_semitones !== null
+                        ? Math.max(-12, Math.min(12, command.payload.tune_semitones))
+                        : (ch.tune_semitones ?? 0),
+                    follow_song_key:
+                      command.payload.follow_song_key !== undefined &&
+                      command.payload.follow_song_key !== null
+                        ? command.payload.follow_song_key
+                        : Boolean(ch.follow_song_key),
                   }
                 : ch,
             ),
@@ -2789,6 +3388,10 @@ export class PsalmStageService implements OnDestroy {
             is_playing: false,
             percussion_audition_playing: true,
             percussion_audition_bpm: Math.max(40, Math.min(240, command.payload.bpm)),
+            percussion_audition_bpb: Math.max(
+              2,
+              Math.min(16, Math.round(command.payload.beats_per_bar || 4)),
+            ),
             percussion_current_step: 0,
           };
         case 'StopPercussionAudition':
@@ -2837,7 +3440,8 @@ export class PsalmStageService implements OnDestroy {
           const firstBpm = items[0]?.effective_bpm ?? cur.current_bpm;
           const mixer = command.payload.mixer;
           const firstStems = this.applyPreviewStemMix(cur.stems, items[0]?.stem_mix);
-          return {
+          const firstItem = items[0];
+          const baseSnap: EngineSnapshot = {
             ...cur,
             setlist_name: command.payload.name,
             setlist_sections: (command.payload.sections ?? []).map((s) => ({ ...s })),
@@ -2857,6 +3461,14 @@ export class PsalmStageService implements OnDestroy {
                 ? firstClickMode === 'Off' || Boolean(mixer?.click_muted)
                 : (mixer?.click_muted ?? cur.click_muted),
             stems: firstStems,
+          };
+          if (!firstItem) {
+            return baseSnap;
+          }
+          const transitioned = this.applyPreviewSlotTransition(baseSnap, 0, firstItem);
+          return {
+            ...transitioned,
+            click_muted: firstClickMode === 'Off' || Boolean(mixer?.click_muted),
           };
         }
         case 'ClearSetlist':
@@ -2887,6 +3499,26 @@ export class PsalmStageService implements OnDestroy {
         muted: ov.muted,
       };
     });
+  }
+
+  private applyPreviewLoopSectionSelect(
+    cur: EngineSnapshot,
+    matcher: (s: LoopSectionDef, idx: number) => boolean,
+  ): EngineSnapshot {
+    const target = cur.loop_sections.find(matcher);
+    if (!target) return cur;
+    if (cur.is_playing && cur.loop_switch_timing === 'NextBar') {
+      return {
+        ...cur,
+        armed_loop_section_id: cur.active_loop_section_id === target.id ? null : target.id,
+      };
+    }
+    return {
+      ...cur,
+      active_loop_section_id: target.id,
+      armed_loop_section_id: null,
+      percussion_intensity: target.intensity,
+    };
   }
 
   private applyPreviewSlotTransition(
@@ -2920,13 +3552,41 @@ export class PsalmStageService implements OnDestroy {
       !sameSection &&
       (prevSectionId !== null || cur.percussion_mode === 'PercussionOnly');
 
+    const nextSlotKind = slotItem?.slot_kind ?? 'SongBundle';
+    const nextLoopSections =
+      percLock?.loop_sections && percLock.loop_sections.length > 0
+        ? percLock.loop_sections.map((s) => ({
+            ...s,
+            muted_instruments: [...(s.muted_instruments ?? [])],
+            custom_pattern: s.custom_pattern
+              ? {
+                  ...s.custom_pattern,
+                  hits: s.custom_pattern.hits.map((h) => ({ ...h })),
+                }
+              : null,
+          }))
+        : defaultLoopSections();
+    const nextActiveLoopSectionId =
+      percLock?.active_loop_section_id &&
+      nextLoopSections.some((s) => s.id === percLock.active_loop_section_id)
+        ? percLock.active_loop_section_id
+        : (nextLoopSections[1]?.id ?? nextLoopSections[0]?.id ?? null);
+
     const nextBpm = slotItem?.effective_bpm ?? cur.current_bpm;
     return {
       ...cur,
       active_setlist_slot: nextSlot,
+      active_slot_kind: nextSlotKind,
+      loop_sections: nextLoopSections,
+      active_loop_section_id: nextActiveLoopSectionId,
+      armed_loop_section_id: null,
+      loop_switch_timing: percLock?.loop_switch_timing ?? cur.loop_switch_timing,
+      loop_transition_accent: percLock?.loop_transition_accent ?? cur.loop_transition_accent,
       song_title: slotItem?.title ?? cur.song_title,
+      original_key: slotItem?.original_key ?? cur.original_key,
       current_key: nextKey,
       current_bpm: nextBpm,
+      beats_per_bar: slotItem?.time_signature?.[0] ?? cur.beats_per_bar,
       percussion_audition_bpm: Math.max(40, Math.min(240, nextBpm)),
       click_mode: nextClickMode,
       click_muted: nextClickMode === 'Off',

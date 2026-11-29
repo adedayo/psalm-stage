@@ -323,6 +323,18 @@ fn step_pad_preset(engine: &Arc<AudioEngine>, config_dir: &PathBuf, delta: isize
     Some(EngineCommand::SetPadPatch(presets[next_idx].to_patch_spec()))
 }
 
+const TEMPO_MIN_BPM: f64 = 30.0;
+const TEMPO_MAX_BPM: f64 = 260.0;
+
+/// Maps a 7-bit MIDI controller value (`0..=127`) linearly across 100% of the
+/// global tempo range (`30..=260` BPM), so a full knob or fader travel sweeps
+/// smoothly from the lowest tempo to the highest tempo.
+fn map_midi_value_to_bpm(value: u8, invert: bool) -> f64 {
+    let raw = (value.min(127) as f64) / 127.0;
+    let norm = if invert { 1.0 - raw } else { raw };
+    (TEMPO_MIN_BPM + norm * (TEMPO_MAX_BPM - TEMPO_MIN_BPM)).round()
+}
+
 /// Decodes a MIDI CC value into a signed rotary step (`+N` clockwise, `-N` counter-clockwise)
 /// along with a flag indicating whether the source looks like a relative encoder.
 /// Supports:
@@ -472,29 +484,15 @@ fn dispatch_midi_event(
             }
             MidiTarget::TempoUp => Some(EngineCommand::AdjustBpm(1.0)),
             MidiTarget::TempoDown => Some(EngineCommand::AdjustBpm(-1.0)),
-            MidiTarget::TempoDial => {
-                let step = match event.kind {
-                    MidiMessageKind::ControlChange => {
-                        compute_rotary_step(prev_cc, event.value, binding.invert).0
-                    }
-                    MidiMessageKind::PitchBend => {
-                        let s = if event.value > 64 {
-                            1
-                        } else if event.value < 64 {
-                            -1
-                        } else {
-                            0
-                        };
-                        if binding.invert { -s } else { s }
-                    }
-                    _ => 0,
-                };
-                if step != 0 {
-                    Some(EngineCommand::AdjustBpm(step as f64))
-                } else {
-                    None
+            MidiTarget::TempoDial => match event.kind {
+                MidiMessageKind::ControlChange | MidiMessageKind::PitchBend => {
+                    Some(EngineCommand::SetBpm(map_midi_value_to_bpm(
+                        event.value,
+                        binding.invert,
+                    )))
                 }
-            }
+                _ => None,
+            },
             MidiTarget::NextSong => Some(EngineCommand::NextSong),
             MidiTarget::PrevSong => Some(EngineCommand::PrevSong),
             MidiTarget::TogglePad => Some(EngineCommand::TogglePad),
@@ -545,6 +543,12 @@ fn dispatch_midi_event(
                 };
                 Some(EngineCommand::SetPercussionIntensity(next))
             }
+            MidiTarget::LoopSectionBySlot(slot) => Some(EngineCommand::SelectLoopSectionBySlot(*slot)),
+            MidiTarget::LoopSectionByName(name) => {
+                Some(EngineCommand::SelectLoopSectionByName(name.clone()))
+            }
+            MidiTarget::NextLoopSection => Some(EngineCommand::NextLoopSection),
+            MidiTarget::PrevLoopSection => Some(EngineCommand::PrevLoopSection),
         };
 
         if let Some(c) = cmd {
@@ -604,5 +608,27 @@ mod tests {
         assert_eq!(compute_rotary_step(Some(81), 82, false), (1, false));
         assert_eq!(compute_rotary_step(Some(82), 81, false), (-1, false));
         assert_eq!(compute_rotary_step(Some(81), 80, true), (1, false));
+    }
+
+    #[test]
+    fn tempo_dial_full_rotation_covers_full_bpm_range() {
+        // 0% -> minimum tempo (30 BPM), 100% -> maximum tempo (260 BPM)
+        assert_eq!(map_midi_value_to_bpm(0, false), TEMPO_MIN_BPM);
+        assert_eq!(map_midi_value_to_bpm(127, false), TEMPO_MAX_BPM);
+        // Midpoint (~50%) lands right near the middle of 30..260 (145 BPM)
+        assert_eq!(map_midi_value_to_bpm(64, false), 146.0);
+
+        // Inverted mapping covers 100% in reverse
+        assert_eq!(map_midi_value_to_bpm(0, true), TEMPO_MAX_BPM);
+        assert_eq!(map_midi_value_to_bpm(127, true), TEMPO_MIN_BPM);
+
+        // Monotonic non-decreasing across the full 0..=127 sweep
+        let mut prev = map_midi_value_to_bpm(0, false);
+        for v in 1..=127u8 {
+            let curr = map_midi_value_to_bpm(v, false);
+            assert!(curr >= prev, "expected monotonic BPM at CC {v}: {curr} < {prev}");
+            prev = curr;
+        }
+        assert_eq!(prev, TEMPO_MAX_BPM);
     }
 }

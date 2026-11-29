@@ -1,7 +1,13 @@
 import {
+  defaultLoopSections,
+  defaultPercussionChannels,
+  PERCUSSION_STYLE_OPTIONS,
   SERVICE_SECTION_PRESETS,
   type CustomPercussionPattern,
+  type DrumLoopSessionPreset,
   type EngineSnapshot,
+  type LoopSectionDef,
+  type PercussionLockConfig,
   type PercussionStyle,
   type ServiceSectionKind,
   type SetlistBatchPatch,
@@ -9,11 +15,64 @@ import {
   type SetlistManifest,
   type SetlistSection,
 } from './engine.models';
+import { cloneCustomPattern } from './loop-pattern.helpers';
 
 export interface SetlistBucket {
   id: string;
   section: SetlistSection | null;
   items: SetlistItemSnapshot[];
+}
+
+export type SetlistStarterTemplate = 'blank' | 'sunday-service';
+
+export const SUNDAY_SERVICE_SECTION_KINDS: ServiceSectionKind[] = [
+  'Praise',
+  'Worship',
+  'Sermonic',
+  'Sermon',
+  'Ministry',
+  'Offering',
+];
+
+/** Builds missing standard Sunday service sections (`Praise`, `Worship`, `Sermonic`, `Sermon`, `Ministry`, `Offering`). */
+export function buildSundayServiceSections(existing: SetlistSection[] = []): SetlistSection[] {
+  const sections = existing.map((s) => ({ ...s }));
+  const existingKinds = new Set(sections.map((s) => s.kind));
+  for (const kind of SUNDAY_SERVICE_SECTION_KINDS) {
+    if (!existingKinds.has(kind)) {
+      sections.push(buildNewSection(kind, sections));
+      existingKinds.add(kind);
+    }
+  }
+  return sections;
+}
+
+/** Computes the canonical 0-based slot index to insert a song into `targetSectionId`. */
+export function computeSectionInsertSlot(
+  sections: SetlistSection[],
+  items: SetlistItemSnapshot[],
+  targetSectionId: string | null,
+): number {
+  if (!targetSectionId) return items.length;
+  const targetSecIdx = sections.findIndex((s) => s.id === targetSectionId);
+  if (targetSecIdx < 0) return items.length;
+
+  let lastInTarget = -1;
+  for (let i = 0; i < items.length; i++) {
+    if (items[i].section_id === targetSectionId) {
+      lastInTarget = i;
+    }
+  }
+  if (lastInTarget >= 0) {
+    return lastInTarget + 1;
+  }
+
+  const laterIds = new Set(sections.slice(targetSecIdx + 1).map((s) => s.id));
+  const firstLater = items.findIndex((it) => it.section_id && laterIds.has(it.section_id));
+  if (firstLater >= 0) {
+    return firstLater;
+  }
+  return items.length;
 }
 
 export function buildSetlistBuckets(
@@ -112,11 +171,20 @@ export function computeCrossBucketMove(
   targetBucket: SetlistBucket,
   targetLocalIndex: number,
   allItems: SetlistItemSnapshot[],
+  allSections?: SetlistSection[],
 ): { toSlot: number; sectionId: string | null } {
   const targetSectionId = targetBucket.section?.id ?? null;
   const otherItems = targetBucket.items.filter((it) => it.slot !== fromSlot);
   if (otherItems.length === 0) {
-    // Keep roughly at end if unsectioned, or right after previous section's last item
+    if (allSections && targetSectionId) {
+      const remaining = allItems.filter((it) => it.slot !== fromSlot);
+      const insertAt = computeSectionInsertSlot(allSections, remaining, targetSectionId);
+      const maxSlot = Math.max(0, allItems.length - 1);
+      return {
+        toSlot: Math.max(0, Math.min(maxSlot, insertAt)),
+        sectionId: targetSectionId,
+      };
+    }
     return { toSlot: fromSlot, sectionId: targetSectionId };
   }
   const clampedIdx = Math.max(0, Math.min(otherItems.length, targetLocalIndex));
@@ -206,16 +274,213 @@ export function serializeSetlistManifest(cur: EngineSnapshot): SetlistManifest {
   };
 }
 
+function cloneLoopSections(
+  sections: LoopSectionDef[] | null | undefined,
+  clearCustomPatterns = false,
+): LoopSectionDef[] {
+  const source = sections && sections.length > 0 ? sections.slice(0, 9) : defaultLoopSections();
+  return source.map((sec) => ({
+    ...sec,
+    muted_instruments: [...(sec.muted_instruments ?? [])],
+    custom_pattern:
+      !clearCustomPatterns && sec.custom_pattern ? cloneCustomPattern(sec.custom_pattern) : null,
+  }));
+}
+
+function resolveStartLoopSectionId(
+  sections: LoopSectionDef[],
+  preferredId?: string | null,
+  fallbackStyle?: PercussionStyle,
+): string | null {
+  if (preferredId && sections.some((s) => s.id === preferredId)) {
+    return preferredId;
+  }
+  const styleDefault =
+    fallbackStyle === 'Worship44' ||
+    fallbackStyle === 'Worship68' ||
+    fallbackStyle === 'AcousticCajon'
+      ? 'quiet'
+      : 'groove';
+  if (sections.some((s) => s.id === styleDefault)) {
+    return styleDefault;
+  }
+  return sections[0]?.id ?? null;
+}
+
 /**
- * Resolves a Style / Custom Loop dropdown selection (`custom:<id>`, `style:<Style>`, or bare
- * `PercussionStyle`) into fields for `BatchUpdateSetlistSlots`.
+ * Builds a complete `PercussionLockConfig` from a saved multi-section `DrumLoopSessionPreset`.
+ */
+export function buildPercussionLockFromSession(
+  session: DrumLoopSessionPreset,
+  startingSectionId?: string | null,
+  defaults?: { gain?: number; iem_send?: number; follow_sections?: boolean },
+): PercussionLockConfig {
+  const sections = cloneLoopSections(session.sections, false);
+  const startId = resolveStartLoopSectionId(sections, startingSectionId, session.style);
+  const startSection = sections.find((s) => s.id === startId) ?? sections[0];
+  return {
+    mode: 'PercussionOnly',
+    style: session.style,
+    intensity: startSection?.intensity ?? 'Medium',
+    gain: defaults?.gain ?? 0.9,
+    iem_send: defaults?.iem_send ?? 0.0,
+    follow_sections: defaults?.follow_sections ?? true,
+    room_mix: session.room_mix,
+    kit_name: session.kit_name ?? null,
+    kit_dir: session.kit_dir ?? null,
+    custom_pattern: null,
+    channels:
+      session.channels && session.channels.length > 0
+        ? session.channels.map((c) => ({ ...c }))
+        : defaultPercussionChannels(),
+    loop_sections: sections,
+    active_loop_section_id: startId,
+    loop_switch_timing: session.loop_switch_timing ?? 'Instant',
+    loop_transition_accent: session.loop_transition_accent ?? true,
+    loop_session_id: session.id,
+    loop_session_name: session.name,
+  };
+}
+
+/**
+ * Builds a `PercussionLockConfig` for a single-pattern custom loop, clearing any stale
+ * per-section patterns or Drum Loop Session association.
+ */
+export function buildPercussionLockFromCustomLoop(
+  loop: CustomPercussionPattern,
+  startingSectionId?: string | null,
+  baseLock?: PercussionLockConfig | null,
+): PercussionLockConfig {
+  const sections = cloneLoopSections(baseLock?.loop_sections, true);
+  const startId = resolveStartLoopSectionId(
+    sections,
+    startingSectionId ?? baseLock?.active_loop_section_id,
+    baseLock?.style ?? 'Worship44',
+  );
+  const startSection = sections.find((s) => s.id === startId) ?? sections[0];
+  return {
+    mode: !baseLock || baseLock.mode === 'Off' ? 'PercussionOnly' : baseLock.mode,
+    style: baseLock?.style ?? 'Worship44',
+    intensity: startSection?.intensity ?? baseLock?.intensity ?? 'Medium',
+    gain: baseLock?.gain ?? 0.9,
+    iem_send: baseLock?.iem_send ?? 0.0,
+    follow_sections: baseLock?.follow_sections ?? true,
+    room_mix: baseLock?.room_mix ?? 0.24,
+    kit_name: baseLock?.kit_name ?? null,
+    kit_dir: baseLock?.kit_dir ?? null,
+    custom_pattern: cloneCustomPattern(loop),
+    channels:
+      baseLock?.channels && baseLock.channels.length > 0
+        ? baseLock.channels.map((c) => ({ ...c }))
+        : defaultPercussionChannels(),
+    loop_sections: sections,
+    active_loop_section_id: startId,
+    loop_switch_timing: baseLock?.loop_switch_timing ?? 'Instant',
+    loop_transition_accent: baseLock?.loop_transition_accent ?? true,
+    loop_session_id: null,
+    loop_session_name: null,
+  };
+}
+
+/**
+ * Builds a `PercussionLockConfig` for a built-in groove style, clearing any stale
+ * single custom loop, per-section patterns, and Drum Loop Session association.
+ */
+export function buildPercussionLockFromStyle(
+  style: PercussionStyle,
+  startingSectionId?: string | null,
+  baseLock?: PercussionLockConfig | null,
+): PercussionLockConfig {
+  const sections = cloneLoopSections(baseLock?.loop_sections, true);
+  const startId = resolveStartLoopSectionId(
+    sections,
+    startingSectionId ?? baseLock?.active_loop_section_id,
+    style,
+  );
+  const startSection = sections.find((s) => s.id === startId) ?? sections[0];
+  return {
+    mode: !baseLock || baseLock.mode === 'Off' ? 'PercussionOnly' : baseLock.mode,
+    style,
+    intensity: startSection?.intensity ?? baseLock?.intensity ?? 'Medium',
+    gain: baseLock?.gain ?? 0.9,
+    iem_send: baseLock?.iem_send ?? 0.0,
+    follow_sections: baseLock?.follow_sections ?? true,
+    room_mix: baseLock?.room_mix ?? 0.24,
+    kit_name: baseLock?.kit_name ?? null,
+    kit_dir: baseLock?.kit_dir ?? null,
+    custom_pattern: null,
+    channels:
+      baseLock?.channels && baseLock.channels.length > 0
+        ? baseLock.channels.map((c) => ({ ...c }))
+        : defaultPercussionChannels(),
+    loop_sections: sections,
+    active_loop_section_id: startId,
+    loop_switch_timing: baseLock?.loop_switch_timing ?? 'Instant',
+    loop_transition_accent: baseLock?.loop_transition_accent ?? true,
+    loop_session_id: null,
+    loop_session_name: null,
+  };
+}
+
+/**
+ * Returns the canonical selector value (`session:<id>`, `custom:<id>`, or `style:<Style>`)
+ * representing the loop currently attached to a slot's `PercussionLockConfig`.
+ */
+export function resolveLoopSelectionValue(
+  lock: PercussionLockConfig | null | undefined,
+  fallbackStyle: PercussionStyle,
+): string {
+  if (lock?.loop_session_id) {
+    return `session:${lock.loop_session_id}`;
+  }
+  if (lock?.custom_pattern) {
+    return `custom:${lock.custom_pattern.id}`;
+  }
+  return `style:${lock?.style ?? fallbackStyle}`;
+}
+
+/**
+ * Returns a concise display label for a slot's attached Drum Loop Session, Custom Loop, or Style.
+ */
+export function describeAttachedLoop(
+  lock: PercussionLockConfig | null | undefined,
+  fallbackStyle: PercussionStyle,
+): string {
+  if (lock?.loop_session_name) {
+    const secCount = lock.loop_sections?.length ?? 0;
+    return secCount > 0 ? `★ ${lock.loop_session_name} (${secCount} sec)` : `★ ${lock.loop_session_name}`;
+  }
+  if (lock?.custom_pattern) {
+    return `★ ${lock.custom_pattern.name} (${lock.custom_pattern.bars_in_cycle}B)`;
+  }
+  const style = lock?.style ?? fallbackStyle;
+  return PERCUSSION_STYLE_OPTIONS.find((opt) => opt.value === style)?.label ?? style;
+}
+
+/**
+ * Resolves a Style / Custom Loop / Drum Loop Session dropdown selection (`session:<id>`,
+ * `custom:<id>`, `style:<Style>`, or bare `PercussionStyle`) into fields for `BatchUpdateSetlistSlots`.
  */
 export function resolveBatchGroovePatch(
   selected: string,
   savedLoops: CustomPercussionPattern[],
   activeCustom?: CustomPercussionPattern | null,
+  savedSessions: DrumLoopSessionPreset[] = [],
 ): Omit<SetlistBatchPatch, 'slots'> | null {
   if (!selected) return null;
+  if (selected.startsWith('session:')) {
+    const id = selected.slice('session:'.length);
+    const session = savedSessions.find((s) => s.id === id);
+    if (!session) return null;
+    return {
+      percussion_drum_session: {
+        ...session,
+        active_instruments: [...session.active_instruments],
+        channels: session.channels.map((c) => ({ ...c })),
+        sections: cloneLoopSections(session.sections, false),
+      },
+    };
+  }
   if (selected.startsWith('custom:')) {
     const id = selected.slice('custom:'.length);
     const found =
@@ -223,10 +488,7 @@ export function resolveBatchGroovePatch(
       (activeCustom && activeCustom.id === id ? activeCustom : null);
     if (!found) return null;
     return {
-      percussion_custom_pattern: {
-        ...found,
-        hits: found.hits.map((h) => ({ ...h })),
-      },
+      percussion_custom_pattern: cloneCustomPattern(found),
     };
   }
   const styleVal = (

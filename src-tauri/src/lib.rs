@@ -21,13 +21,18 @@ use psalm_audio_core::pad_presets::{
     list_all_pad_presets as core_list_all_pad_presets,
     save_user_pad_preset as core_save_user_pad_preset, PadPreset,
 };
+use psalm_audio_core::percussion::DrumLoopSessionPreset;
 use psalm_audio_core::percussion_kit::{
-    default_percussion_kits_root, default_percussion_loops_root,
+    default_loop_sessions_root, default_percussion_kits_root, default_percussion_loops_root,
+    delete_drum_loop_session as core_delete_drum_loop_session,
     delete_percussion_loop as core_delete_percussion_loop,
     export_percussion_loop_bundle as core_export_percussion_loop_bundle,
     generate_studio_percussion_kit as core_generate_studio_percussion_kit,
+    import_percussion_sample_pack as core_import_percussion_sample_pack,
+    list_drum_loop_sessions as core_list_drum_loop_sessions,
     list_percussion_kits as core_list_percussion_kits,
     list_percussion_loops as core_list_percussion_loops,
+    save_drum_loop_session as core_save_drum_loop_session,
     save_percussion_loop as core_save_percussion_loop, ExportLoopBundleRequest,
     ExportLoopBundleResult, PercussionKitInfo, StudioKitProfile,
 };
@@ -201,6 +206,40 @@ async fn generate_studio_percussion_kit(
     })
     .await
     .map_err(|e| format!("Kit generation task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn import_percussion_sample_pack(
+    source_dir: String,
+    kit_name: String,
+) -> Result<PercussionKitInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        core_import_percussion_sample_pack(
+            Path::new(&source_dir),
+            &kit_name,
+            &default_percussion_kits_root(),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Sample pack import task failed: {e}"))?
+}
+
+#[tauri::command]
+fn list_drum_loop_sessions() -> Vec<DrumLoopSessionPreset> {
+    core_list_drum_loop_sessions(&default_loop_sessions_root())
+}
+
+#[tauri::command]
+fn save_drum_loop_session(
+    session: DrumLoopSessionPreset,
+) -> Result<Vec<DrumLoopSessionPreset>, String> {
+    core_save_drum_loop_session(&default_loop_sessions_root(), session).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_drum_loop_session(id: String) -> Result<Vec<DrumLoopSessionPreset>, String> {
+    core_delete_drum_loop_session(&default_loop_sessions_root(), &id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -703,6 +742,10 @@ pub fn run() {
             delete_user_pad_preset,
             list_percussion_kits,
             generate_studio_percussion_kit,
+            import_percussion_sample_pack,
+            list_drum_loop_sessions,
+            save_drum_loop_session,
+            delete_drum_loop_session,
             list_percussion_loops,
             save_percussion_loop,
             delete_percussion_loop,

@@ -20,7 +20,7 @@ Psalm Stage connects natively to class-compliant USB and 5-pin DIN MIDI controll
 
 <Steps>
 1. Click **MIDI Assign** in the top bar (buttons, **Key/BPM rotary dial rings**, section tiles, and fader `Map Knob` badges highlight in amber).
-2. Click any on-screen control: **Play/Stop**, **Loop**, **Key/BPM Dial Ring**, **Section Tile**, **Prev/Next Song**, **Pad Toggle**, or any stem/bus fader.
+2. Click any on-screen control: **Play/Stop**, **Loop**, **Key/BPM Dial Ring**, **Section Tile**, **Drum Loop Section Pad (`Quiet` / `Groove` / `Build` / `Full`)**, **Prev/Next Song**, **Pad Toggle**, or any stem/bus fader.
 3. Tap your physical footswitch, keyboard key, drum pad, or turn a knob/encoder.
 4. Click the **`×`** badge on any mapped control (or **Unassign** in the listening banner) anytime you want to clear a binding.
 5. Click **MIDI Assign: ON** again to lock your bindings.
@@ -32,7 +32,7 @@ Psalm Stage connects natively to class-compliant USB and 5-pin DIN MIDI controll
 | :--- | :--- | :--- |
 | **Momentary** | Play/Stop, Section Jumps, Next/Prev Song | Fires when button press value > `0` |
 | **Toggle** | Infinite Loop, Click Mute, Pad Toggle | Flips state when CC value > `64` |
-| **Continuous** | Stem Levels, Click Volume, Master Gain | Maps `0–127` smoothly across `0.0–1.0` |
+| **Continuous** | Tempo BPM Dial, Stem Levels, Click Volume, Master Gain | Maps `0–127` smoothly across 100% of the control range (`30–260 BPM` for Tempo, `0.0–1.0` for levels) |
 
 ## Example 6-Button Stage Pedalboard Layout
 

@@ -13,8 +13,10 @@ pub enum PercussionStyle {
     #[default]
     Worship44,
     Worship68,
+    WorshipBuildBallad,
     Afrobeat,
     HighlifePraise,
+    AlujoPraise,
     Woro,
     Makossa,
     Amapiano,
@@ -22,6 +24,7 @@ pub enum PercussionStyle {
     GospelPraise,
     AcousticCajon,
     LatinCaribbean,
+    IslandCalypso,
     ReggaeSoca,
 }
 
@@ -34,28 +37,62 @@ pub enum GrooveIntensity {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum InstrumentCategory {
+    AcousticKit,
+    AfricanWorld,
+    GrooveEnsemble,
+    MelodicWorld,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PercussionInstrument {
+    // Acoustic Drum Kit (6)
     Kick,
     Snare,
     HiHat,
+    Toms,
+    Cymbals,
+    SubBoom,
+    // African & Traditional Percussion (7)
+    Gangan,
+    Djembe,
+    Sekere,
+    Bata,
+    Omele,
     HandDrums,
+    Bell,
+    // Groove, Shakers & Ensemble (4)
+    Claps,
     Tambourine,
     Shaker,
-    Claps,
     Clave,
-    Bell,
+    // Melodic & World Percussion (3)
+    SteelDrum,
+    Timbales,
+    Maracas,
 }
 
-pub const ALL_PERCUSSION_INSTRUMENTS: [PercussionInstrument; 9] = [
+pub const ALL_PERCUSSION_INSTRUMENTS: [PercussionInstrument; 20] = [
     PercussionInstrument::Kick,
     PercussionInstrument::Snare,
     PercussionInstrument::HiHat,
+    PercussionInstrument::Toms,
+    PercussionInstrument::Cymbals,
+    PercussionInstrument::SubBoom,
+    PercussionInstrument::Gangan,
+    PercussionInstrument::Djembe,
+    PercussionInstrument::Sekere,
+    PercussionInstrument::Bata,
+    PercussionInstrument::Omele,
     PercussionInstrument::HandDrums,
+    PercussionInstrument::Bell,
+    PercussionInstrument::Claps,
     PercussionInstrument::Tambourine,
     PercussionInstrument::Shaker,
-    PercussionInstrument::Claps,
     PercussionInstrument::Clave,
-    PercussionInstrument::Bell,
+    PercussionInstrument::SteelDrum,
+    PercussionInstrument::Timbales,
+    PercussionInstrument::Maracas,
 ];
 
 impl PercussionInstrument {
@@ -64,12 +101,23 @@ impl PercussionInstrument {
             Self::Kick => 0.92,
             Self::Snare => 0.85,
             Self::HiHat => 0.65,
+            Self::Toms => 0.86,
+            Self::Cymbals => 0.68,
+            Self::SubBoom => 0.88,
+            Self::Gangan => 0.90,
+            Self::Djembe => 0.86,
+            Self::Sekere => 0.78,
+            Self::Bata => 0.82,
+            Self::Omele => 0.78,
             Self::HandDrums => 0.85,
+            Self::Bell => 0.68,
+            Self::Claps => 0.82,
             Self::Tambourine => 0.72,
             Self::Shaker => 0.75,
-            Self::Claps => 0.80,
             Self::Clave => 0.78,
-            Self::Bell => 0.68,
+            Self::SteelDrum => 0.76,
+            Self::Timbales => 0.80,
+            Self::Maracas => 0.70,
         }
     }
 
@@ -78,12 +126,23 @@ impl PercussionInstrument {
             Self::Kick => 0.0,
             Self::Snare => -0.05,
             Self::HiHat => -0.28,
+            Self::Toms => 0.16,
+            Self::Cymbals => -0.22,
+            Self::SubBoom => 0.0,
+            Self::Gangan => -0.18,
+            Self::Djembe => 0.24,
+            Self::Sekere => 0.34,
+            Self::Bata => -0.30,
+            Self::Omele => 0.30,
             Self::HandDrums => 0.22,
+            Self::Bell => -0.18,
+            Self::Claps => 0.14,
             Self::Tambourine => 0.36,
             Self::Shaker => -0.34,
-            Self::Claps => 0.14,
             Self::Clave => 0.28,
-            Self::Bell => -0.18,
+            Self::SteelDrum => 0.12,
+            Self::Timbales => -0.24,
+            Self::Maracas => 0.38,
         }
     }
 
@@ -92,12 +151,23 @@ impl PercussionInstrument {
             Self::Kick => 0,
             Self::Snare => 1,
             Self::HiHat => 2,
-            Self::HandDrums => 3,
-            Self::Tambourine => 4,
-            Self::Shaker => 5,
-            Self::Claps => 6,
-            Self::Clave => 7,
-            Self::Bell => 8,
+            Self::Toms => 3,
+            Self::Cymbals => 4,
+            Self::SubBoom => 5,
+            Self::Gangan => 6,
+            Self::Djembe => 7,
+            Self::Sekere => 8,
+            Self::Bata => 9,
+            Self::Omele => 10,
+            Self::HandDrums => 11,
+            Self::Bell => 12,
+            Self::Claps => 13,
+            Self::Tambourine => 14,
+            Self::Shaker => 15,
+            Self::Clave => 16,
+            Self::SteelDrum => 17,
+            Self::Timbales => 18,
+            Self::Maracas => 19,
         }
     }
 
@@ -106,27 +176,72 @@ impl PercussionInstrument {
             Self::Kick => "kick",
             Self::Snare => "snare",
             Self::HiHat => "hihat",
+            Self::Toms => "toms",
+            Self::Cymbals => "cymbals",
+            Self::SubBoom => "sub_boom",
+            Self::Gangan => "gangan",
+            Self::Djembe => "djembe",
+            Self::Sekere => "sekere",
+            Self::Bata => "bata",
+            Self::Omele => "omele",
             Self::HandDrums => "hand_drums",
+            Self::Bell => "bell",
+            Self::Claps => "claps",
             Self::Tambourine => "tambourine",
             Self::Shaker => "shaker",
-            Self::Claps => "claps",
             Self::Clave => "clave",
-            Self::Bell => "bell",
+            Self::SteelDrum => "steel_drum",
+            Self::Timbales => "timbales",
+            Self::Maracas => "maracas",
         }
     }
 
     pub const fn display_name(self) -> &'static str {
         match self {
             Self::Kick => "Kick",
-            Self::Snare => "Snare",
+            Self::Snare => "Snare / Rimshot",
             Self::HiHat => "Hi-Hat",
-            Self::HandDrums => "Hand Drums",
+            Self::Toms => "Acoustic Toms",
+            Self::Cymbals => "Ride & Crash Cymbals",
+            Self::SubBoom => "Sub Drop / 808 Boom",
+            Self::Gangan => "Gangan (Talking Drum)",
+            Self::Djembe => "Djembe",
+            Self::Sekere => "Sekere (Beaded Gourd)",
+            Self::Bata => "Bata Drum",
+            Self::Omele => "Omele (Yoruba Chatter)",
+            Self::HandDrums => "Congas / Cajon / Log",
+            Self::Bell => "Agogo / Cowbell",
+            Self::Claps => "Rich Ensemble Claps",
             Self::Tambourine => "Tambourine",
-            Self::Shaker => "Shaker",
-            Self::Claps => "Claps",
-            Self::Clave => "Clave",
-            Self::Bell => "Bell / Agogo",
+            Self::Shaker => "Studio Shaker",
+            Self::Clave => "Clave / Woodblock",
+            Self::SteelDrum => "Steel Drum (Key-Synced)",
+            Self::Timbales => "Timbales",
+            Self::Maracas => "Maracas",
         }
+    }
+
+    pub const fn category(self) -> InstrumentCategory {
+        match self {
+            Self::Kick | Self::Snare | Self::HiHat | Self::Toms | Self::Cymbals | Self::SubBoom => {
+                InstrumentCategory::AcousticKit
+            }
+            Self::Gangan
+            | Self::Djembe
+            | Self::Sekere
+            | Self::Bata
+            | Self::Omele
+            | Self::HandDrums
+            | Self::Bell => InstrumentCategory::AfricanWorld,
+            Self::Claps | Self::Tambourine | Self::Shaker | Self::Clave => {
+                InstrumentCategory::GrooveEnsemble
+            }
+            Self::SteelDrum | Self::Timbales | Self::Maracas => InstrumentCategory::MelodicWorld,
+        }
+    }
+
+    pub const fn is_key_pitched_by_default(self) -> bool {
+        matches!(self, Self::SteelDrum)
     }
 }
 
@@ -205,6 +320,8 @@ pub struct CustomPercussionPattern {
     pub swing: f32,
     #[serde(default)]
     pub is_compound: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_signature: Option<[u8; 2]>,
     #[serde(default)]
     pub hits: Vec<CustomPatternHit>,
 }
@@ -234,6 +351,14 @@ impl CustomPercussionPattern {
         } else {
             0.0
         };
+        self.time_signature = self.time_signature.map(|[num, den]| {
+            let safe_num = num.clamp(2, 16);
+            let safe_den = match den {
+                2 | 4 | 8 | 16 => den,
+                _ => 4,
+            };
+            [safe_num, safe_den]
+        });
         let max_steps = (self.steps_per_bar as usize) * (self.bars_in_cycle as usize);
         self.hits.retain(|h| (h.step as usize) < max_steps);
         for h in &mut self.hits {
@@ -306,8 +431,10 @@ impl PercussionStyle {
         &[
             Self::Worship44,
             Self::Worship68,
+            Self::WorshipBuildBallad,
             Self::Afrobeat,
             Self::HighlifePraise,
+            Self::AlujoPraise,
             Self::Woro,
             Self::Makossa,
             Self::Amapiano,
@@ -315,6 +442,7 @@ impl PercussionStyle {
             Self::GospelPraise,
             Self::AcousticCajon,
             Self::LatinCaribbean,
+            Self::IslandCalypso,
             Self::ReggaeSoca,
         ]
     }
@@ -323,8 +451,10 @@ impl PercussionStyle {
         match self {
             Self::Worship44 => PATTERN_WORSHIP_44,
             Self::Worship68 => PATTERN_WORSHIP_68,
+            Self::WorshipBuildBallad => PATTERN_WORSHIP_BUILD_BALLAD,
             Self::Afrobeat => PATTERN_AFROBEAT,
             Self::HighlifePraise => PATTERN_HIGHLIFE_PRAISE,
+            Self::AlujoPraise => PATTERN_ALUJO_PRAISE,
             Self::Woro => PATTERN_WORO,
             Self::Makossa => PATTERN_MAKOSSA,
             Self::Amapiano => PATTERN_AMAPIANO,
@@ -332,6 +462,7 @@ impl PercussionStyle {
             Self::GospelPraise => PATTERN_GOSPEL_PRAISE,
             Self::AcousticCajon => PATTERN_ACOUSTIC_CAJON,
             Self::LatinCaribbean => PATTERN_LATIN_CARIBBEAN,
+            Self::IslandCalypso => PATTERN_ISLAND_CALYPSO,
             Self::ReggaeSoca => PATTERN_REGGAE_SOCA,
         }
     }
@@ -339,6 +470,11 @@ impl PercussionStyle {
     /// Converts a built-in style preset into an editable `CustomPercussionPattern`.
     pub fn to_custom_pattern(self, id: &str, name: &str) -> CustomPercussionPattern {
         let spec = self.pattern();
+        let time_signature = Some(match self {
+            Self::Worship68 => [6, 8],
+            Self::Woro => [12, 8],
+            _ => [4, 4],
+        });
         CustomPercussionPattern {
             id: id.to_string(),
             name: name.to_string(),
@@ -346,6 +482,7 @@ impl PercussionStyle {
             bars_in_cycle: spec.bars_in_cycle,
             swing: spec.swing,
             is_compound: spec.is_compound,
+            time_signature,
             hits: spec
                 .hits
                 .iter()
@@ -390,7 +527,10 @@ const fn h(
 // Convenience aliases for concise pattern authoring
 use GrooveIntensity::{High, Low, Medium};
 use HitVariant::{Accent, Soft, Special, Standard};
-use PercussionInstrument::{Bell, Claps, Clave, HandDrums, HiHat, Kick, Shaker, Snare, Tambourine};
+use PercussionInstrument::{
+    Bata, Bell, Claps, Clave, Cymbals, Djembe, Gangan, HandDrums, HiHat, Kick, Maracas, Omele,
+    Sekere, Shaker, Snare, SteelDrum, SubBoom, Tambourine, Timbales, Toms,
+};
 
 // 1. Modern Worship 4/4 (1-bar 16th grid)
 static WORSHIP_44_HITS: &[PatternHit] = &[
@@ -1087,4 +1227,217 @@ const PATTERN_REGGAE_SOCA: StylePatternSpec = StylePatternSpec {
     swing: 0.08,
     is_compound: false,
     hits: REGGAE_SOCA_HITS,
+};
+
+// 13. Alujo Praise (2-bar Nigerian Yoruba Praise: Gangan + Sekere + Djembe + Omele + Agogo + Rich Claps)
+static ALUJO_PRAISE_HITS: &[PatternHit] = &[
+    // Low: Authentic Sekere pulse + Agogo timeline + warm Kick
+    h(0, Kick, 0.88, Standard, Low),
+    h(6, Kick, 0.72, Soft, Low),
+    h(8, Kick, 0.85, Standard, Low),
+    h(16, Kick, 0.88, Standard, Low),
+    h(22, Kick, 0.74, Soft, Low),
+    h(24, Kick, 0.85, Standard, Low),
+    h(0, Sekere, 0.84, Accent, Low),
+    h(2, Sekere, 0.56, Standard, Low),
+    h(4, Sekere, 0.78, Accent, Low),
+    h(6, Sekere, 0.54, Soft, Low),
+    h(8, Sekere, 0.84, Accent, Low),
+    h(10, Sekere, 0.56, Standard, Low),
+    h(12, Sekere, 0.78, Accent, Low),
+    h(14, Sekere, 0.62, Special, Low),
+    h(16, Sekere, 0.84, Accent, Low),
+    h(18, Sekere, 0.56, Standard, Low),
+    h(20, Sekere, 0.78, Accent, Low),
+    h(22, Sekere, 0.54, Soft, Low),
+    h(24, Sekere, 0.84, Accent, Low),
+    h(26, Sekere, 0.56, Standard, Low),
+    h(28, Sekere, 0.78, Accent, Low),
+    h(30, Sekere, 0.64, Special, Low),
+    // Medium: Gangan Talking Drum speech melody + Djembe + Rich Ensemble Claps
+    h(0, Gangan, 0.84, Standard, Medium),
+    h(3, Gangan, 0.76, Accent, Medium),
+    h(6, Gangan, 0.72, Soft, Medium),
+    h(10, Gangan, 0.82, Special, Medium),
+    h(14, Gangan, 0.78, Accent, Medium),
+    h(16, Gangan, 0.84, Standard, Medium),
+    h(19, Gangan, 0.78, Accent, Medium),
+    h(22, Gangan, 0.74, Soft, Medium),
+    h(26, Gangan, 0.85, Special, Medium),
+    h(29, Gangan, 0.76, Standard, Medium),
+    h(4, Djembe, 0.82, Accent, Medium),
+    h(12, Djembe, 0.86, Accent, Medium),
+    h(14, Djembe, 0.74, Soft, Medium),
+    h(20, Djembe, 0.82, Accent, Medium),
+    h(28, Djembe, 0.86, Accent, Medium),
+    h(30, Djembe, 0.76, Standard, Medium),
+    h(4, Claps, 0.86, Standard, Medium),
+    h(12, Claps, 0.90, Accent, Medium),
+    h(20, Claps, 0.86, Standard, Medium),
+    h(28, Claps, 0.90, Accent, Medium),
+    // High: Double Agogo Bell + Omele + Bata + Tambourine praise peak
+    h(0, Bell, 0.82, Accent, High),
+    h(3, Bell, 0.70, Soft, High),
+    h(6, Bell, 0.80, Accent, High),
+    h(10, Bell, 0.72, Soft, High),
+    h(12, Bell, 0.82, Accent, High),
+    h(16, Bell, 0.82, Accent, High),
+    h(19, Bell, 0.70, Soft, High),
+    h(22, Bell, 0.80, Accent, High),
+    h(26, Bell, 0.72, Soft, High),
+    h(28, Bell, 0.82, Accent, High),
+    h(2, Omele, 0.74, Standard, High),
+    h(7, Omele, 0.78, Accent, High),
+    h(11, Omele, 0.72, Standard, High),
+    h(15, Omele, 0.80, Accent, High),
+    h(18, Omele, 0.74, Standard, High),
+    h(23, Omele, 0.78, Accent, High),
+    h(27, Omele, 0.72, Standard, High),
+    h(31, Omele, 0.82, Accent, High),
+    h(8, Bata, 0.78, Accent, High),
+    h(24, Bata, 0.82, Accent, High),
+    h(4, Tambourine, 0.74, Accent, High),
+    h(12, Tambourine, 0.78, Accent, High),
+    h(20, Tambourine, 0.74, Accent, High),
+    h(28, Tambourine, 0.78, Accent, High),
+];
+
+const PATTERN_ALUJO_PRAISE: StylePatternSpec = StylePatternSpec {
+    style: PercussionStyle::AlujoPraise,
+    steps_per_bar: 16,
+    bars_in_cycle: 2,
+    swing: 0.05,
+    is_compound: false,
+    hits: ALUJO_PRAISE_HITS,
+};
+
+// 14. Island Calypso Worship (2-bar Key-Synced Steel Drums + Maracas + Timbales + Clave)
+static ISLAND_CALYPSO_HITS: &[PatternHit] = &[
+    // Low: Warm Calypso Kick + Maracas + Clave
+    h(0, Kick, 0.85, Standard, Low),
+    h(6, Kick, 0.74, Soft, Low),
+    h(8, Kick, 0.82, Standard, Low),
+    h(16, Kick, 0.85, Standard, Low),
+    h(22, Kick, 0.74, Soft, Low),
+    h(24, Kick, 0.82, Standard, Low),
+    h(0, Clave, 0.76, Standard, Low),
+    h(3, Clave, 0.74, Standard, Low),
+    h(6, Clave, 0.76, Standard, Low),
+    h(18, Clave, 0.74, Standard, Low),
+    h(20, Clave, 0.76, Standard, Low),
+    h(0, Maracas, 0.68, Accent, Low),
+    h(2, Maracas, 0.45, Standard, Low),
+    h(4, Maracas, 0.66, Accent, Low),
+    h(6, Maracas, 0.45, Standard, Low),
+    h(8, Maracas, 0.68, Accent, Low),
+    h(10, Maracas, 0.45, Standard, Low),
+    h(12, Maracas, 0.66, Accent, Low),
+    h(14, Maracas, 0.48, Standard, Low),
+    h(16, Maracas, 0.68, Accent, Low),
+    h(18, Maracas, 0.45, Standard, Low),
+    h(20, Maracas, 0.66, Accent, Low),
+    h(22, Maracas, 0.45, Standard, Low),
+    h(24, Maracas, 0.68, Accent, Low),
+    h(26, Maracas, 0.45, Standard, Low),
+    h(28, Maracas, 0.66, Accent, Low),
+    h(30, Maracas, 0.48, Standard, Low),
+    // Medium: Key-Synced Steel Drum melodic syncopation + Rimshot + Sekere
+    h(0, SteelDrum, 0.82, Standard, Medium), // Root
+    h(3, SteelDrum, 0.76, Accent, Medium),   // Fifth
+    h(6, SteelDrum, 0.78, Special, Medium),  // 3rd
+    h(10, SteelDrum, 0.74, Soft, Medium),    // Octave
+    h(12, SteelDrum, 0.80, Accent, Medium),  // Fifth
+    h(16, SteelDrum, 0.82, Standard, Medium),
+    h(19, SteelDrum, 0.78, Special, Medium),
+    h(22, SteelDrum, 0.76, Accent, Medium),
+    h(26, SteelDrum, 0.80, Soft, Medium),
+    h(28, SteelDrum, 0.78, Standard, Medium),
+    h(4, Snare, 0.68, Soft, Medium),
+    h(12, Snare, 0.72, Soft, Medium),
+    h(20, Snare, 0.68, Soft, Medium),
+    h(28, Snare, 0.72, Soft, Medium),
+    // High: Timbales + Claps + Cowbell
+    h(2, Timbales, 0.72, Standard, High),
+    h(6, Timbales, 0.78, Accent, High),
+    h(14, Timbales, 0.82, Accent, High),
+    h(18, Timbales, 0.72, Standard, High),
+    h(22, Timbales, 0.78, Accent, High),
+    h(30, Timbales, 0.84, Special, High),
+    h(4, Claps, 0.80, Standard, High),
+    h(12, Claps, 0.84, Accent, High),
+    h(20, Claps, 0.80, Standard, High),
+    h(28, Claps, 0.84, Accent, High),
+    h(0, Bell, 0.74, Standard, High),
+    h(8, Bell, 0.74, Standard, High),
+    h(16, Bell, 0.74, Standard, High),
+    h(24, Bell, 0.74, Standard, High),
+];
+
+const PATTERN_ISLAND_CALYPSO: StylePatternSpec = StylePatternSpec {
+    style: PercussionStyle::IslandCalypso,
+    steps_per_bar: 16,
+    bars_in_cycle: 2,
+    swing: 0.04,
+    is_compound: false,
+    hits: ISLAND_CALYPSO_HITS,
+};
+
+// 15. Worship Build Ballad (Dynamic Quiet Rim -> Warm Pocket -> Floor Tom Build -> Full Ride/Crash Chorus)
+static WORSHIP_BUILD_BALLAD_HITS: &[PatternHit] = &[
+    // Low (Quiet): Intimate Cross-Stick Rim + Soft Kick + Fine Shaker
+    h(0, Kick, 0.76, Soft, Low),
+    h(8, Kick, 0.72, Soft, Low),
+    h(4, Snare, 0.62, Soft, Low),
+    h(12, Snare, 0.66, Soft, Low),
+    h(0, Shaker, 0.56, Accent, Low),
+    h(2, Shaker, 0.36, Standard, Low),
+    h(4, Shaker, 0.54, Accent, Low),
+    h(6, Shaker, 0.36, Standard, Low),
+    h(8, Shaker, 0.56, Accent, Low),
+    h(10, Shaker, 0.36, Standard, Low),
+    h(12, Shaker, 0.54, Accent, Low),
+    h(14, Shaker, 0.38, Standard, Low),
+    // Medium (Groove): Warm Floor Toms + Snare + Closed Hat + Tambourine
+    h(0, Toms, 0.76, Soft, Medium),
+    h(4, Toms, 0.68, Soft, Medium),
+    h(8, Toms, 0.76, Soft, Medium),
+    h(12, Toms, 0.70, Standard, Medium),
+    h(10, Kick, 0.70, Standard, Medium),
+    h(4, Snare, 0.78, Standard, Medium),
+    h(12, Snare, 0.84, Standard, Medium),
+    h(0, HiHat, 0.52, Standard, Medium),
+    h(2, HiHat, 0.38, Standard, Medium),
+    h(4, HiHat, 0.52, Standard, Medium),
+    h(6, HiHat, 0.38, Standard, Medium),
+    h(8, HiHat, 0.52, Standard, Medium),
+    h(10, HiHat, 0.38, Standard, Medium),
+    h(12, HiHat, 0.52, Standard, Medium),
+    h(14, HiHat, 0.42, Standard, Medium),
+    h(4, Tambourine, 0.70, Accent, Medium),
+    h(12, Tambourine, 0.74, Accent, Medium),
+    // High (Build / Full): Driving 8th Toms + Ride/Crash Cymbals + SubBoom + Rich Claps
+    h(0, SubBoom, 0.84, Standard, High),
+    h(0, Cymbals, 0.72, Accent, High),
+    h(2, Cymbals, 0.52, Standard, High),
+    h(4, Cymbals, 0.58, Standard, High),
+    h(6, Cymbals, 0.52, Standard, High),
+    h(8, Cymbals, 0.60, Standard, High),
+    h(10, Cymbals, 0.52, Standard, High),
+    h(12, Cymbals, 0.58, Standard, High),
+    h(14, Cymbals, 0.56, Soft, High),
+    h(2, Toms, 0.68, Soft, High),
+    h(6, Toms, 0.72, Standard, High),
+    h(10, Toms, 0.70, Soft, High),
+    h(14, Toms, 0.80, Accent, High),
+    h(4, Claps, 0.82, Standard, High),
+    h(12, Claps, 0.88, Accent, High),
+];
+
+const PATTERN_WORSHIP_BUILD_BALLAD: StylePatternSpec = StylePatternSpec {
+    style: PercussionStyle::WorshipBuildBallad,
+    steps_per_bar: 16,
+    bars_in_cycle: 1,
+    swing: 0.0,
+    is_compound: false,
+    hits: WORSHIP_BUILD_BALLAD_HITS,
 };

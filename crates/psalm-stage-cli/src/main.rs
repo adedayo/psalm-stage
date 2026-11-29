@@ -426,7 +426,9 @@ fn main() -> ExitCode {
                         .to_ascii_lowercase()
                         .as_str()
                     {
-                        "makossa" | "african" => StudioKitProfile::MakossaLive,
+                        "makossa" => StudioKitProfile::MakossaLive,
+                        "lagos" | "african" | "alujo" => StudioKitProfile::LagosAfricanLive,
+                        "island" | "calypso" | "steel" => StudioKitProfile::IslandPraise,
                         "acoustic" | "cajon" => StudioKitProfile::AcousticCajon,
                         _ => StudioKitProfile::StudioPraise,
                     };

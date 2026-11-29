@@ -321,6 +321,9 @@ mod tests {
                 enabled: false,
                 gain: 0.75,
                 pan: -0.35,
+                tune_semitones: 0.0,
+                follow_song_key: false,
+                sample_path: None,
             }],
             ..StageSessionState::default()
         };
