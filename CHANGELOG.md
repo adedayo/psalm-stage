@@ -3,6 +3,13 @@
 All notable changes to **Psalm Stage** are documented in this file.
 Releases and version bumps are automated using [Release Please](https://github.com/googleapis/release-please) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.4.0](https://github.com/adedayo/psalm-stage/compare/v0.3.0...v0.4.0) (2026-12-24)
+
+
+### Features
+
+* redesign Loop Studio, add reusable instrument sounds, unify transport, and add global Save Changes ([f3685cc](https://github.com/adedayo/psalm-stage/commit/f3685cc7527233c622ff6f8fafa7e3deb4d6a754))
+
 ## [0.3.0](https://github.com/adedayo/psalm-stage/compare/v0.2.0...v0.3.0) (2026-11-29)
 
 
