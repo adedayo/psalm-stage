@@ -139,15 +139,16 @@ async function main() {
     await tonicModal.getByRole('button', { name: 'Done', exact: true }).click();
     await tonicModal.waitFor({ state: 'hidden', timeout: 5000 });
 
-    // 4. Loop Studio (showcase AlujoPraise multi-section tabs + extensible 20-instrument palette)
+    // 4. Loop Studio (showcase unified 2-pane Loop Studio with AlujoPraise multi-section tabs)
     await page.getByTestId('workspace-tab-loops').click();
     await page.getByTestId('loop-studio-sections-bar').waitFor({ state: 'visible', timeout: 5000 });
-    await page.getByLabel('Starter Style Preset').selectOption('AlujoPraise');
-    await page.getByTestId('loop-clone-style-btn').click();
+    await page.getByTestId('loop-lib-tab-starters').click();
+    await page.getByTestId('loop-starter-AlujoPraise').click();
     await page.getByTestId('loop-studio-section-tab-full').click();
-    await saveShot(page, 'loop-studio.png');
     await page.getByTestId('loop-studio-title-input').fill('Sunday Alujo Praise');
-    await page.getByTestId('loop-save-session-btn').click();
+    await page.getByTestId('loop-studio-save-btn').click();
+    await page.getByTestId('loop-lib-tab-my').click();
+    await saveShot(page, 'loop-studio.png');
 
     // 5. Setlist Studio (showcase adding a backing-track-free Loop Song + Loop Library tab)
     await page.getByRole('button', { name: 'Setlist Studio', exact: true }).click();

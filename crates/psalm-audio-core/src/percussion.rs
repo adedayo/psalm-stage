@@ -13,6 +13,99 @@ use crate::percussion_patterns::{
 pub const DEFAULT_PERCUSSION_ROOM_MIX: f32 = 0.24;
 pub const MAX_ROUND_ROBIN_SAMPLES: usize = 4;
 
+fn default_shaper_decay() -> f32 {
+    1.0
+}
+
+fn default_shaper_punch() -> f32 {
+    0.5
+}
+
+fn default_shaper_trim_end() -> f32 {
+    1.0
+}
+
+/// Real-time per-instrument sound shaper applied zero-alloc inside `PercVoice`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct InstrumentSoundShaper {
+    /// Duration/envelope decay multiplier (`0.2..=1.8`, default `1.0`).
+    #[serde(default = "default_shaper_decay")]
+    pub decay: f32,
+    /// Tilt filter (`-1.0..=1.0`, default `0.0`: negative = warm LP rolloff, positive = crisp HP presence).
+    #[serde(default)]
+    pub tone: f32,
+    /// Attack transient shaping (`0.0..=1.0`, default `0.5`: `<0.5` softens, `>0.5` boosts initial snap).
+    #[serde(default = "default_shaper_punch")]
+    pub punch: f32,
+    /// Warm analog soft saturation (`0.0..=1.0`, default `0.0`).
+    #[serde(default)]
+    pub drive: f32,
+    /// Sample start trim ratio (`0.0..=0.5`, default `0.0`).
+    #[serde(default)]
+    pub trim_start: f32,
+    /// Sample end trim ratio (`0.1..=1.0`, default `1.0`).
+    #[serde(default = "default_shaper_trim_end")]
+    pub trim_end: f32,
+}
+
+impl Default for InstrumentSoundShaper {
+    fn default() -> Self {
+        Self {
+            decay: 1.0,
+            tone: 0.0,
+            punch: 0.5,
+            drive: 0.0,
+            trim_start: 0.0,
+            trim_end: 1.0,
+        }
+    }
+}
+
+impl InstrumentSoundShaper {
+    pub fn clamped(mut self) -> Self {
+        self.decay = if self.decay.is_finite() {
+            self.decay.clamp(0.2, 1.8)
+        } else {
+            1.0
+        };
+        self.tone = if self.tone.is_finite() {
+            self.tone.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        self.punch = if self.punch.is_finite() {
+            self.punch.clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        self.drive = if self.drive.is_finite() {
+            self.drive.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.trim_start = if self.trim_start.is_finite() {
+            self.trim_start.clamp(0.0, 0.5)
+        } else {
+            0.0
+        };
+        self.trim_end = if self.trim_end.is_finite() {
+            self.trim_end.clamp((self.trim_start + 0.05).max(0.1), 1.0)
+        } else {
+            1.0
+        };
+        self
+    }
+
+    pub fn is_neutral(&self) -> bool {
+        (self.decay - 1.0).abs() < 0.01
+            && self.tone.abs() < 0.01
+            && (self.punch - 0.5).abs() < 0.01
+            && self.drive < 0.01
+            && self.trim_start < 0.005
+            && (self.trim_end - 1.0).abs() < 0.005
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PercussionChannelConfig {
     pub instrument: PercussionInstrument,
@@ -30,6 +123,15 @@ pub struct PercussionChannelConfig {
     /// Optional single-file WAV/FLAC/MP3 override path for this individual instrument channel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample_path: Option<String>,
+    /// Per-channel real-time sound sculpting parameters.
+    #[serde(default)]
+    pub shaper: InstrumentSoundShaper,
+    /// Optional linked saved custom instrument sound preset id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound_preset_id: Option<String>,
+    /// Optional display name for the linked saved custom instrument sound preset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound_preset_name: Option<String>,
 }
 
 impl PercussionChannelConfig {
@@ -42,6 +144,9 @@ impl PercussionChannelConfig {
             tune_semitones: 0.0,
             follow_song_key: instrument.is_key_pitched_by_default(),
             sample_path: None,
+            shaper: InstrumentSoundShaper::default(),
+            sound_preset_id: None,
+            sound_preset_name: None,
         }
     }
 
@@ -61,6 +166,7 @@ impl PercussionChannelConfig {
         } else {
             0.0
         };
+        self.shaper = self.shaper.clamped();
         self
     }
 }
@@ -590,6 +696,10 @@ struct PercVoice {
     sample_ref: Option<Arc<LoadedPercSample>>,
     sample_pos: f64,
     sample_step: f64,
+    sample_end_frame: usize,
+    shaper: InstrumentSoundShaper,
+    tone_lp_l: f32,
+    tone_lp_r: f32,
 }
 
 impl Default for PercVoice {
@@ -619,6 +729,10 @@ impl Default for PercVoice {
             sample_ref: None,
             sample_pos: 0.0,
             sample_step: 1.0,
+            sample_end_frame: 0,
+            shaper: InstrumentSoundShaper::default(),
+            tone_lp_l: 0.0,
+            tone_lp_r: 0.0,
         }
     }
 }
@@ -648,6 +762,7 @@ impl PercVoice {
         seed: u32,
         engine_sample_rate: u32,
         sample_opt: Option<Arc<LoadedPercSample>>,
+        shaper: InstrumentSoundShaper,
     ) {
         self.active = true;
         self.instrument = instrument;
@@ -677,6 +792,9 @@ impl PercVoice {
         self.hp_z1 = 0.0;
         self.hp_z2 = 0.0;
         self.rng_state = seed.max(1);
+        self.shaper = shaper.clamped();
+        self.tone_lp_l = 0.0;
+        self.tone_lp_r = 0.0;
 
         if let Some(samp) = sample_opt {
             let key_ratio = if follow_song_key && instrument == PercussionInstrument::SteelDrum {
@@ -694,9 +812,18 @@ impl PercVoice {
                 (samp.sample_rate.max(8000) as f64 / engine_sample_rate.max(8000) as f64)
                     * (self.pitch_mul as f64)
                     * key_ratio;
-            self.sample_pos = 0.0;
-            self.duration_sec =
-                (samp.left.len() as f32 / samp.sample_rate.max(8000) as f32).max(0.02);
+            let total_len = samp.left.len();
+            let start_frame = ((total_len as f32 * self.shaper.trim_start) as usize)
+                .min(total_len.saturating_sub(1));
+            let end_frame = ((total_len as f32 * self.shaper.trim_end) as usize)
+                .max((start_frame + 64).min(total_len))
+                .min(total_len);
+            self.sample_pos = start_frame as f64;
+            self.sample_end_frame = end_frame;
+            let trimmed_frames = end_frame.saturating_sub(start_frame);
+            let raw_dur =
+                (trimmed_frames as f32 / samp.sample_rate.max(8000) as f32).max(0.02);
+            self.duration_sec = (raw_dur * self.shaper.decay.min(1.0)).max(0.02);
             self.sample_ref = Some(samp);
             return;
         }
@@ -704,7 +831,8 @@ impl PercVoice {
         self.sample_ref = None;
         self.sample_pos = 0.0;
         self.sample_step = 1.0;
-        self.duration_sec = match instrument {
+        self.sample_end_frame = 0;
+        let base_dur = match instrument {
             PercussionInstrument::Kick => 0.28,
             PercussionInstrument::Snare => match (style, variant) {
                 (PercussionStyle::AcousticCajon, _) => 0.18,
@@ -758,6 +886,66 @@ impl PercVoice {
             PercussionInstrument::Timbales => 0.26,
             PercussionInstrument::Maracas => 0.11,
         };
+        self.duration_sec = (base_dur * self.shaper.decay).clamp(0.03, 2.5);
+    }
+
+    #[inline]
+    fn apply_shaper(&mut self, mut l: f32, mut r: f32, t: f32) -> (f32, f32) {
+        let sh = self.shaper;
+        // Attack punch shaping (first ~15 ms)
+        if (sh.punch - 0.5).abs() > 0.01 && t < 0.02 {
+            let p_gain = if sh.punch < 0.5 {
+                let attack_sec = 0.001 + (0.5 - sh.punch) * 0.028;
+                (t / attack_sec).clamp(0.0, 1.0)
+            } else {
+                let boost = (sh.punch - 0.5) * 1.45;
+                1.0 + boost * (-t * 140.0).exp()
+            };
+            l *= p_gain;
+            r *= p_gain;
+        }
+
+        // One-pole tilt tone filter (negative = warm LP, positive = crisp high presence)
+        if sh.tone.abs() > 0.01 {
+            let alpha = if sh.tone < 0.0 {
+                (0.55 + sh.tone * 0.48).clamp(0.06, 0.55)
+            } else {
+                0.18
+            };
+            self.tone_lp_l += alpha * (l - self.tone_lp_l);
+            self.tone_lp_r += alpha * (r - self.tone_lp_r);
+            if sh.tone < 0.0 {
+                let amt = (-sh.tone).clamp(0.0, 1.0);
+                l = l * (1.0 - amt) + self.tone_lp_l * amt;
+                r = r * (1.0 - amt) + self.tone_lp_r * amt;
+            } else {
+                let amt = sh.tone * 0.95;
+                l += (l - self.tone_lp_l) * amt;
+                r += (r - self.tone_lp_r) * amt;
+            }
+        }
+
+        // Warm analog saturation with gain compensation
+        if sh.drive > 0.01 {
+            let k = 1.0 + sh.drive * 2.5;
+            let norm = (1.0 + sh.drive * 0.9).tanh().max(0.2);
+            l = (l * k).tanh() / norm;
+            r = (r * k).tanh() / norm;
+        }
+
+        // Decay envelope shaping for shorter/tighter tails (and gentle fade-out at end)
+        let norm_t = (t / self.duration_sec.max(0.02)).clamp(0.0, 1.0);
+        if sh.decay < 0.99 {
+            let env = (1.0 - norm_t).powf(0.45 + (1.0 - sh.decay) * 1.4);
+            l *= env;
+            r *= env;
+        } else if norm_t > 0.92 {
+            let fade = ((1.0 - norm_t) / 0.08).clamp(0.0, 1.0);
+            l *= fade;
+            r *= fade;
+        }
+
+        (l, r)
     }
 
     #[inline]
@@ -766,22 +954,32 @@ impl PercVoice {
             return (0.0, 0.0);
         }
 
+        let t = self.age_sec;
+        self.age_sec += inv_sr;
+
         if let Some(ref samp) = self.sample_ref {
             let idx = self.sample_pos as usize;
-            if idx >= samp.left.len() {
+            let end_idx = self.sample_end_frame.min(samp.left.len());
+            if idx >= end_idx || t >= self.duration_sec {
                 self.active = false;
                 return (0.0, 0.0);
             }
             let frac = (self.sample_pos - idx as f64) as f32;
-            let next_idx = (idx + 1).min(samp.left.len().saturating_sub(1));
-            let l = samp.left[idx] * (1.0 - frac) + samp.left[next_idx] * frac;
-            let r = samp.right[idx] * (1.0 - frac) + samp.right[next_idx] * frac;
+            let next_idx = (idx + 1).min(end_idx.saturating_sub(1));
+            let mut l = samp.left[idx] * (1.0 - frac) + samp.left[next_idx] * frac;
+            let mut r = samp.right[idx] * (1.0 - frac) + samp.right[next_idx] * frac;
             self.sample_pos += self.sample_step;
-            return (l * self.velocity, r * self.velocity);
+            let frames_left = end_idx.saturating_sub(idx);
+            let fade_frames = (samp.sample_rate as usize / 333).max(16);
+            if frames_left < fade_frames {
+                let fade = frames_left as f32 / fade_frames as f32;
+                l *= fade;
+                r *= fade;
+            }
+            let (sl, sr) = self.apply_shaper(l, r, t);
+            return (sl * self.velocity, sr * self.velocity);
         }
 
-        let t = self.age_sec;
-        self.age_sec += inv_sr;
         if t >= self.duration_sec {
             self.active = false;
             return (0.0, 0.0);
@@ -1362,7 +1560,8 @@ impl PercVoice {
             }
         };
 
-        (raw_l * self.velocity, raw_r * self.velocity)
+        let (sl, sr) = self.apply_shaper(raw_l, raw_r, t);
+        (sl * self.velocity, sr * self.velocity)
     }
 }
 
@@ -1918,6 +2117,9 @@ impl PercussionEngine {
         pan: Option<f32>,
         tune_semitones: Option<f32>,
         follow_song_key: Option<bool>,
+        shaper: Option<InstrumentSoundShaper>,
+        sound_preset_id: Option<Option<String>>,
+        sound_preset_name: Option<Option<String>>,
     ) {
         if let Some(ch) = self.channels.iter_mut().find(|c| c.instrument == instrument) {
             if let Some(en) = enabled {
@@ -1938,6 +2140,15 @@ impl PercussionEngine {
             }
             if let Some(fk) = follow_song_key {
                 ch.follow_song_key = fk;
+            }
+            if let Some(sh) = shaper {
+                ch.shaper = sh.clamped();
+            }
+            if let Some(pid) = sound_preset_id {
+                ch.sound_preset_id = pid;
+            }
+            if let Some(pname) = sound_preset_name {
+                ch.sound_preset_name = pname;
             }
         }
     }
@@ -1970,6 +2181,9 @@ impl PercussionEngine {
                     Some(incoming.pan),
                     Some(incoming.tune_semitones),
                     Some(incoming.follow_song_key),
+                    Some(incoming.shaper),
+                    Some(incoming.sound_preset_id.clone()),
+                    Some(incoming.sound_preset_name.clone()),
                 );
                 if let Some(ch) = self
                     .channels
@@ -2197,12 +2411,17 @@ impl PercussionEngine {
         velocity: f32,
         respect_mute: bool,
     ) {
-        let (ch_enabled, tune_semi, follow_key) = self
+        let (ch_enabled, tune_semi, follow_key, shaper) = self
             .channels
             .iter()
             .find(|c| c.instrument == instrument)
-            .map(|c| (c.enabled, c.tune_semitones, c.follow_song_key))
-            .unwrap_or((true, 0.0, instrument.is_key_pitched_by_default()));
+            .map(|c| (c.enabled, c.tune_semitones, c.follow_song_key, c.shaper))
+            .unwrap_or((
+                true,
+                0.0,
+                instrument.is_key_pitched_by_default(),
+                InstrumentSoundShaper::default(),
+            ));
         if respect_mute && !ch_enabled {
             return;
         }
@@ -2250,6 +2469,7 @@ impl PercussionEngine {
             self.step_seed,
             self.sample_rate,
             sample_opt,
+            shaper,
         );
     }
 

@@ -57,1280 +57,2000 @@
     </div>
   }
 
-  <!-- Top Studio Header & Independent Playable Transport -->
-  <section
-    hlmCard
-    class="bg-zinc-900/95 border-zinc-800 p-4 space-y-3"
-    data-testid="loop-studio-transport"
-  >
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="space-y-0.5">
-        <div class="flex flex-wrap items-center gap-2">
-          <h2 class="text-base font-bold text-zinc-100">Loop Studio &amp; Drum Session Workbench</h2>
-          <span
-            hlmBadge
-            variant="outline"
-            class="border-violet-500/40 bg-violet-500/10 text-violet-300 text-[10px]"
-          >
-            {{ draftTimeSignatureKey() }} • {{ draft().bars_in_cycle }}-Bar {{ draft().steps_per_bar }}-Step • {{ rackInstrumentMetas().length }}/{{ instrumentMeta.length }} Instruments
-          </span>
-          @if (snap().percussion_audition_playing) {
-            <span
-              hlmBadge
-              variant="outline"
-              class="border-emerald-400/60 bg-emerald-500/15 text-emerald-300 text-[10px] animate-pulse"
+  <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+    <!-- Left Pane: Unified Loop Library (My Loops & Starters) -->
+    @if (librarySidebarOpen()) {
+      <aside
+        data-testid="loop-library-sidebar"
+        class="xl:col-span-3 rounded-xl border border-zinc-800 bg-zinc-900 flex flex-col overflow-hidden"
+      >
+        <div class="p-3 border-b border-zinc-800 space-y-2.5 bg-zinc-900/95">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold text-zinc-100">Loop Library</h2>
+            <button
+              hlmBtn
+              size="xs"
+              type="button"
+              data-testid="loop-new-blank-btn"
+              [attr.aria-expanded]="newLoopDrawerOpen()"
+              aria-controls="loop-studio-new-loop-drawer"
+              (click)="onToggleNewLoopDrawer()"
+              class="bg-cyan-500 hover:bg-cyan-400 text-zinc-950 font-semibold"
+              title="Create a brand-new loop from scratch or a starter style"
             >
-              PLAYING {{ snap().percussion_audition_bpm | number: '1.0-0' }} BPM
-              @if (playingBarIndex(); as pBar) {
-                • BAR {{ pBar + 1 }}/{{ draft().bars_in_cycle }}
+              + New Loop
+            </button>
+          </div>
+
+          <input
+            type="search"
+            data-testid="loop-library-search"
+            aria-label="Search Loops"
+            placeholder="Search saved loops or styles..."
+            class="w-full rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-violet-500/60"
+            [ngModel]="librarySearch()"
+            (ngModelChange)="librarySearch.set($event)"
+          />
+
+          <div class="grid grid-cols-2 rounded-md border border-zinc-800 bg-zinc-950 p-0.5 text-xs">
+            <button
+              type="button"
+              data-testid="loop-lib-tab-my"
+              (click)="libraryTab.set('my')"
+              class="rounded py-1 transition-colors cursor-pointer"
+              [class]="libraryTab() === 'my'
+                ? 'bg-zinc-800 text-violet-200 font-semibold'
+                : 'text-zinc-400 hover:text-zinc-200'"
+            >
+              My Loops ({{ mySavedLoops().length }})
+            </button>
+            <button
+              type="button"
+              data-testid="loop-lib-tab-starters"
+              (click)="libraryTab.set('starters')"
+              class="rounded py-1 transition-colors cursor-pointer"
+              [class]="libraryTab() === 'starters'
+                ? 'bg-zinc-800 text-amber-200 font-semibold'
+                : 'text-zinc-400 hover:text-zinc-200'"
+            >
+              Starters ({{ filteredStarterStyles().length }})
+            </button>
+          </div>
+        </div>
+
+        <div class="p-2.5 space-y-1.5 max-h-[640px] overflow-y-auto">
+          @if (libraryTab() === 'my') {
+            @if (mySavedLoops().length === 0) {
+              <div class="rounded-lg border border-dashed border-zinc-800 bg-zinc-950/60 p-4 text-center space-y-2 text-xs">
+                <p class="text-zinc-400">No saved loops yet.</p>
+                <p class="text-[11px] text-zinc-500">
+                  Create a blank loop, or start from a built-in groove in Starters, then click Save Changes.
+                </p>
+                <div class="flex flex-wrap items-center justify-center gap-1.5">
+                  <button
+                    hlmBtn
+                    variant="outline"
+                    size="xs"
+                    type="button"
+                    (click)="libraryTab.set('starters')"
+                  >
+                    Browse Starters
+                  </button>
+                </div>
+              </div>
+            } @else {
+              @for (item of mySavedLoops(); track item.kind + ':' + item.id) {
+                @let isActive = isLoopItemActive(item);
+                @let rowKey = item.kind + ':' + item.id;
+                <div
+                  [attr.data-testid]="'loop-library-item-' + item.id"
+                  class="rounded-lg border p-2.5 transition-colors space-y-2"
+                  [class]="isActive
+                    ? 'border-violet-400/70 bg-violet-500/10'
+                    : 'border-zinc-800 bg-zinc-950/80 hover:border-zinc-600'"
+                >
+                  <button
+                    type="button"
+                    (click)="onLoadUnifiedLoop(item)"
+                    class="w-full text-left cursor-pointer space-y-1"
+                  >
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-xs font-semibold text-zinc-100 truncate">
+                        {{ item.name }}
+                      </span>
+                      @if (isActive) {
+                        <span class="rounded bg-violet-500/25 border border-violet-400/40 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-violet-200 shrink-0">
+                          Open
+                        </span>
+                      }
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-zinc-400">
+                      <span>{{ item.timeSignature }}</span>
+                      @if (item.bpm !== null) {
+                        <span>•</span>
+                        <span>{{ item.bpm }} BPM</span>
+                      }
+                      <span>•</span>
+                      <span>{{ item.badge }}</span>
+                      <span>•</span>
+                      <span>{{ item.hitCount }} hits</span>
+                    </div>
+                  </button>
+
+                  @if (confirmDeleteLoopKey() === rowKey) {
+                    <div class="rounded border border-rose-500/50 bg-rose-950/40 p-2 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                      <span class="text-rose-200 font-medium truncate">Delete "{{ item.name }}"?</span>
+                      <div class="flex items-center gap-1">
+                        <button
+                          type="button"
+                          [attr.data-testid]="'loop-library-confirm-delete-' + item.id"
+                          (click)="onConfirmDeleteLoop(item)"
+                          class="rounded bg-rose-600 hover:bg-rose-500 px-2 py-0.5 text-[10px] font-semibold text-white cursor-pointer"
+                        >
+                          Confirm Delete
+                        </button>
+                        <button
+                          type="button"
+                          (click)="cancelDeleteLoop()"
+                          class="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-300 hover:text-white cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  } @else {
+                    <div class="flex items-center justify-end gap-1">
+                      <button
+                        type="button"
+                        (click)="onLoadUnifiedLoop(item)"
+                        class="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-200 hover:border-violet-400 cursor-pointer"
+                      >
+                        Load
+                      </button>
+                      <button
+                        type="button"
+                        (click)="onDuplicateUnifiedLoop(item)"
+                        class="rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] text-zinc-300 hover:border-cyan-400 cursor-pointer"
+                      >
+                        Dup
+                      </button>
+                      <button
+                        type="button"
+                        [attr.data-testid]="'loop-library-delete-' + item.id"
+                        (click)="requestDeleteLoop(rowKey)"
+                        class="rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[10px] text-rose-300 hover:border-rose-500/60 hover:bg-rose-500/10 cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  }
+                </div>
               }
-            </span>
+            }
+          } @else {
+            @for (opt of filteredStarterStyles(); track opt.value) {
+              <button
+                type="button"
+                [attr.data-testid]="'loop-starter-' + opt.value"
+                (click)="onLoadStylePreset(opt.value)"
+                class="w-full text-left rounded-lg border border-zinc-800 bg-zinc-950/80 hover:border-amber-500/50 hover:bg-zinc-900 px-3 py-2 transition-colors cursor-pointer"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-semibold text-zinc-100 truncate">{{ opt.label }}</span>
+                  <span class="text-[10px] text-amber-300/90 shrink-0">Use</span>
+                </div>
+                <div class="text-[10px] text-zinc-500">{{ opt.group }}</div>
+              </button>
+            }
           }
         </div>
-        <p class="text-xs text-zinc-400">
-          Author multi-section Drum Loop Sessions (Quiet → Groove → Build → Full) from a 20-instrument Acoustic, African &amp; Melodic palette, drop custom WAVs onto any channel, and send straight to Live Stage.
-        </p>
-      </div>
-
-      <div class="flex flex-wrap items-center gap-2">
-        <button
-          hlmBtn
-          type="button"
-          data-testid="loop-studio-play-btn"
-          (click)="onToggleAuditionPlay()"
-          [class]="snap().percussion_audition_playing
-            ? 'bg-red-600 hover:bg-red-500 text-white font-semibold px-5 h-10 text-xs shadow-sm'
-            : 'bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-5 h-10 text-xs shadow-sm'"
-        >
-          {{ snap().percussion_audition_playing ? '■ STOP LOOP' : '▶ PLAY LOOP' }}
-        </button>
-
-        <button
-          hlmBtn
-          variant="outline"
-          type="button"
-          data-testid="loop-new-blank-btn"
-          [attr.aria-expanded]="newLoopDrawerOpen()"
-          aria-controls="loop-studio-new-loop-drawer"
-          (click)="onToggleNewLoopDrawer()"
-          class="border-cyan-500/50 text-cyan-200 hover:bg-cyan-500/15 h-10 text-xs font-semibold"
-          title="Start a brand-new empty loop from scratch with your own name, meter, and tempo"
-        >
-          + New Loop
-        </button>
-
-        <button
-          hlmBtn
-          variant="outline"
-          type="button"
-          data-testid="loop-add-session-to-setlist-btn"
-          (click)="onAddSessionToSetlist()"
-          class="border-amber-500/50 text-amber-200 hover:bg-amber-500/15 h-10 text-xs"
-          title="Save this multi-section Drum Loop Session and add it directly to your Sunday Setlist"
-        >
-          + Add Session to Setlist
-        </button>
-
-        <button
-          hlmBtn
-          variant="outline"
-          type="button"
-          data-testid="loop-use-on-stage-btn"
-          (click)="onUseOnLiveStage()"
-          class="border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10 h-10 text-xs"
-        >
-          Use on Live Stage →
-        </button>
-      </div>
-    </div>
-
-    @if (newLoopDrawerOpen()) {
-      <form
-        id="loop-studio-new-loop-drawer"
-        data-testid="loop-studio-new-loop-drawer"
-        aria-labelledby="loop-new-drawer-heading"
-        (ngSubmit)="onCreateNewLoopFromScratch()"
-        novalidate
-        class="rounded-lg border border-cyan-500/40 bg-cyan-950/20 p-3 space-y-2.5 text-xs"
-      >
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h3 id="loop-new-drawer-heading" class="font-semibold text-cyan-200">
-            Create New Loop from Scratch
-          </h3>
-          <button
-            hlmBtn
-            variant="ghost"
-            size="xs"
-            type="button"
-            (click)="newLoopDrawerOpen.set(false)"
-          >
-            Cancel
-          </button>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-start">
-          <div class="sm:col-span-5 flex flex-col gap-1">
-            <label for="loop-new-name-input" class="text-[11px] font-medium text-zinc-300">
-              Loop Name <span aria-hidden="true" class="text-rose-400">*</span>
-            </label>
-            <input
-              id="loop-new-name-input"
-              name="newLoopName"
-              type="text"
-              data-testid="loop-new-name-input"
-              placeholder="e.g. Sunday Highlife 6/8"
-              required
-              [attr.aria-invalid]="newLoopNameError() ? 'true' : null"
-              [attr.aria-describedby]="newLoopNameError() ? 'loop-new-name-err' : null"
-              class="rounded border bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:ring-1"
-              [class]="newLoopNameError() ? 'border-rose-500 focus:ring-rose-500' : 'border-zinc-700 focus:ring-cyan-500/60'"
-              [ngModelOptions]="{ standalone: true }"
-              [ngModel]="newLoopName()"
-              (ngModelChange)="onNewLoopNameInput($event)"
-            />
-            @if (newLoopNameError(); as err) {
-              <p id="loop-new-name-err" role="alert" class="text-[11px] text-rose-300">{{ err }}</p>
-            }
-          </div>
-          <div class="sm:col-span-2 flex flex-col gap-1">
-            <label for="loop-new-timesig-select" class="text-[11px] font-medium text-zinc-300">
-              Time Sig
-            </label>
-            <select
-              id="loop-new-timesig-select"
-              name="newLoopTimeSig"
-              data-testid="loop-new-timesig-select"
-              class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 font-mono text-xs text-zinc-100"
-              [ngModelOptions]="{ standalone: true }"
-              [ngModel]="newLoopTimeSig()"
-              (ngModelChange)="newLoopTimeSig.set($event)"
-            >
-              @for (opt of timeSignatureOptions; track opt.value) {
-                <option [value]="opt.value">{{ opt.label }}</option>
-              }
-            </select>
-          </div>
-          <div class="sm:col-span-2 flex flex-col gap-1">
-            <label for="loop-new-bpm-input" class="text-[11px] font-medium text-zinc-300">
-              BPM
-            </label>
-            <input
-              id="loop-new-bpm-input"
-              name="newLoopBpm"
-              type="text"
-              inputmode="decimal"
-              data-testid="loop-new-bpm-input"
-              class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 font-mono text-xs text-zinc-100"
-              [ngModelOptions]="{ standalone: true }"
-              [ngModel]="newLoopBpm()"
-              (ngModelChange)="newLoopBpm.set($event)"
-            />
-          </div>
-          <div class="sm:col-span-3 flex flex-col gap-1">
-            <label for="loop-new-bars-select" class="text-[11px] font-medium text-zinc-300">
-              Cycle Length
-            </label>
-            <div class="flex items-center gap-2">
-              <select
-                id="loop-new-bars-select"
-                name="newLoopBars"
-                data-testid="loop-new-bars-select"
-                class="flex-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
-                [ngModelOptions]="{ standalone: true }"
-                [ngModel]="newLoopBars()"
-                (ngModelChange)="newLoopBars.set($any(+$event))"
-              >
-                <option [ngValue]="1">1 Bar</option>
-                <option [ngValue]="2">2 Bars</option>
-                <option [ngValue]="4">4 Bars</option>
-              </select>
-              <button
-                hlmBtn
-                size="xs"
-                type="submit"
-                data-testid="loop-new-confirm-btn"
-                class="bg-cyan-500 hover:bg-cyan-400 text-zinc-950 font-semibold shrink-0"
-              >
-                Create Blank
-              </button>
-            </div>
-          </div>
-        </div>
-      </form>
+      </aside>
     }
 
-    <!-- Transport Tempo / Time Sig / Grid / Cycle / Mix Row -->
-    <div class="flex flex-wrap items-end gap-3 pt-2 border-t border-zinc-800/80">
-      <!-- Audition BPM + Setlist Sync + Tap Tempo -->
-      <div class="w-full sm:w-auto xl:w-[305px] shrink-0 space-y-1">
-        <div class="flex items-center justify-between gap-1 text-[10px] uppercase tracking-wider text-zinc-400">
-          <span>Loop Tempo</span>
-          <div class="flex items-center gap-1">
-            <button
-              type="button"
-              data-testid="loop-sync-setlist-bpm-btn"
-              (click)="onSyncToSetlistBpm()"
-              class="rounded border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer"
-              [class]="followSetlistBpm()
-                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
-                : 'border-amber-500/50 bg-amber-500/15 text-amber-300 hover:border-amber-400'"
-              title="Follow active setlist song tempo"
-            >
-              {{ followSetlistBpm() ? 'Setlist Sync (' + (snap().current_bpm | number: '1.0-0') + ')' : 'Sync Setlist (' + (snap().current_bpm | number: '1.0-0') + ')' }}
-            </button>
-            <button
-              type="button"
-              (click)="onTapTempo()"
-              class="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[10px] text-amber-300 hover:border-amber-400 cursor-pointer"
-            >
-              Tap
-            </button>
-          </div>
-        </div>
-        <div class="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            (click)="onBpmChange(auditionBpm() - 5)"
-            class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 cursor-pointer"
-          >
-            -5
-          </button>
-          <app-rotary-dial
-            label="BPM"
-            [value]="auditionBpm()"
-            [min]="40"
-            [max]="240"
-            [step]="1"
-            [editable]="true"
-            accent="violet"
-            inputAriaLabel="Loop Audition BPM"
-            dialAriaLabel="Loop Audition Tempo Dial"
-            decrementAriaLabel="Decrease Loop BPM by 1"
-            incrementAriaLabel="Increase Loop BPM by 1"
-            inputTestId="loop-studio-bpm-input"
-            dialTestId="loop-studio-bpm-dial"
-            (stepChange)="onBpmChange(auditionBpm() + $event)"
-            (valueCommit)="onBpmChange($event)"
-          />
-          <button
-            type="button"
-            (click)="onBpmChange(auditionBpm() + 5)"
-            class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 cursor-pointer"
-          >
-            +5
-          </button>
-          <div class="flex items-center gap-1.5 pl-1.5">
-            <span class="text-[11px] text-zinc-400">Click</span>
-            <hlm-switch
-              [checked]="auditionClick()"
-              (checkedChange)="onToggleAuditionClick($event)"
-            />
-          </div>
-        </div>
-      </div>
-
-      <!-- Time Signature -->
-      <div class="w-[116px] shrink-0 space-y-1">
-        <div class="flex items-center justify-between gap-1 text-[10px] uppercase tracking-wider text-zinc-400">
-          <label for="loop-studio-time-sig-select" class="cursor-pointer">Time Sig</label>
-          @if (canSyncContextTimeSig()) {
-            <button
-              type="button"
-              data-testid="loop-sync-time-sig-btn"
-              (click)="onSyncToContextTimeSig()"
-              class="rounded border border-amber-500/50 bg-amber-500/15 px-1 py-0 text-[9px] font-semibold text-amber-300 hover:border-amber-400 cursor-pointer"
-              title="Match active setlist or song time signature ({{ contextTimeSignatureLabel() }})"
-            >
-              Match {{ contextTimeSignatureLabel() }}
-            </button>
-          }
-        </div>
-        <select
-          id="loop-studio-time-sig-select"
-          data-testid="loop-studio-time-sig-select"
-          class="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs font-mono text-zinc-100"
-          [ngModel]="draftTimeSignatureKey()"
-          (ngModelChange)="onSetTimeSignature($event)"
+    <!-- Right Pane: Focused Loop Editor -->
+    <div [class]="librarySidebarOpen() ? 'xl:col-span-9 min-w-0 space-y-3' : 'xl:col-span-12 min-w-0 space-y-3'">
+      <!-- Create New Loop Inline Drawer -->
+      @if (newLoopDrawerOpen()) {
+        <form
+          id="loop-studio-new-loop-drawer"
+          data-testid="loop-studio-new-loop-drawer"
+          aria-labelledby="loop-new-drawer-heading"
+          (ngSubmit)="onCreateNewLoopFromScratch()"
+          novalidate
+          class="rounded-xl border border-cyan-500/40 bg-cyan-950/20 p-3.5 space-y-2.5 text-xs"
         >
-          @for (opt of timeSignatureOptions; track opt.value) {
-            <option [value]="opt.value">{{ opt.label }}</option>
-          }
-        </select>
-      </div>
-
-      <!-- Grid Subdivision (follows active Time Signature) -->
-      <div class="w-[178px] shrink-0 space-y-1">
-        <label
-          for="loop-studio-grid-select"
-          class="block text-[10px] uppercase tracking-wider text-zinc-400 cursor-pointer"
-        >
-          Grid ({{ draftTimeSignatureKey() }})
-        </label>
-        <select
-          id="loop-studio-grid-select"
-          data-testid="loop-studio-grid-select"
-          class="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
-          [ngModel]="draft().steps_per_bar"
-          (ngModelChange)="onSetSubdivision(+$event)"
-        >
-          @for (opt of gridSubdivisionOptions(); track opt.stepsPerBar) {
-            <option [ngValue]="opt.stepsPerBar">{{ opt.label }}</option>
-          }
-        </select>
-      </div>
-
-      <!-- Bar Cycle Length (1 / 2 / 4 bars) -->
-      <div class="w-[168px] shrink-0 space-y-1">
-        <div class="text-[10px] uppercase tracking-wider text-zinc-400">Cycle Length</div>
-        <div class="grid grid-cols-3 gap-1">
-          @for (bars of [1, 2, 4]; track bars) {
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 id="loop-new-drawer-heading" class="font-semibold text-cyan-200">
+              Create New Loop
+            </h3>
             <button
+              hlmBtn
+              variant="ghost"
+              size="xs"
               type="button"
-              [attr.data-testid]="'loop-cycle-bars-' + bars"
-              (click)="onSetBarsInCycle($any(bars))"
-              class="rounded border py-1.5 text-xs font-semibold cursor-pointer"
-              [class]="draft().bars_in_cycle === bars
-                ? 'border-violet-400 bg-violet-500/20 text-violet-200'
-                : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'"
+              (click)="newLoopDrawerOpen.set(false)"
             >
-              {{ bars }} {{ bars === 1 ? 'Bar' : 'Bars' }}
+              Cancel
             </button>
-          }
-        </div>
-      </div>
-
-      <!-- Intensity Level Preview -->
-      <div class="w-[138px] shrink-0 space-y-1">
-        <div class="text-[10px] uppercase tracking-wider text-zinc-400">Preview Gate</div>
-        <div class="grid grid-cols-3 gap-1">
-          @for (lvl of ['Low', 'Medium', 'High']; track lvl) {
-            <button
-              type="button"
-              (click)="onSetIntensity($any(lvl))"
-              class="rounded border py-1.5 text-[11px] font-semibold cursor-pointer"
-              [class]="snap().percussion_intensity === lvl
-                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'"
-            >
-              {{ lvl === 'Medium' ? 'Med' : lvl }}
-            </button>
-          }
-        </div>
-      </div>
-
-      <!-- Swing + Room + Master Gain -->
-      <div class="flex-1 min-w-[260px] grid grid-cols-3 gap-2">
-        <div class="space-y-1">
-          <div class="flex items-center justify-between text-[10px] text-zinc-400">
-            <span>Swing</span>
-            <span class="font-mono text-zinc-300">{{ draft().swing * 100 | number: '1.0-0' }}%</span>
           </div>
-          <hlm-slider
-            [min]="0"
-            [max]="0.35"
-            [step]="0.01"
-            [value]="[draft().swing]"
-            (valueChange)="onSwingSlider($event)"
-          />
-        </div>
-        <div class="space-y-1">
-          <div class="flex items-center justify-between text-[10px] text-zinc-400">
-            <span>Room</span>
-            <span class="font-mono text-zinc-300">{{ snap().percussion_room_mix * 100 | number: '1.0-0' }}%</span>
-          </div>
-          <hlm-slider
-            [min]="0"
-            [max]="1"
-            [step]="0.01"
-            [value]="[snap().percussion_room_mix]"
-            (valueChange)="onRoomSlider($event)"
-          />
-        </div>
-        <div class="space-y-1">
-          <div class="flex items-center justify-between text-[10px] text-zinc-400">
-            <span>Gain</span>
-            <span class="font-mono text-zinc-300">{{ snap().percussion_gain * 100 | number: '1.0-0' }}%</span>
-          </div>
-          <hlm-slider
-            [min]="0"
-            [max]="1.5"
-            [step]="0.01"
-            [value]="[snap().percussion_gain]"
-            (valueChange)="onMasterGainSlider($event)"
-          />
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Sound Kit, Starter Style Presets & Session/Loop Library -->
-  <section class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-    <!-- Left Card: Sound Kit + Sample Pack Import + Starter Style -->
-    <div hlmCard class="lg:col-span-6 min-w-0 bg-zinc-900 border-zinc-800 p-3.5 space-y-2.5">
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-        <div class="min-w-0">
-          <div class="flex items-center justify-between gap-1 text-[10px] uppercase tracking-wider text-zinc-400 mb-1">
-            <span class="shrink-0">Sound Kit</span>
-            <div class="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                data-testid="loop-import-sample-pack-btn"
-                (click)="onImportSamplePackFolder()"
-                [disabled]="kitBusy()"
-                class="text-[10px] font-semibold text-cyan-400 hover:text-cyan-300 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                title="Import any folder of WAV/FLAC/MP3 percussion one-shots (auto-maps Gangan, Djembe, Sekere, Steelpan, Claps, Toms, Cymbals, etc.)"
-              >
-                + Import Pack
-              </button>
-              <button
-                type="button"
-                (click)="onGenerateStudioKits()"
-                [disabled]="kitBusy()"
-                class="text-[10px] font-semibold text-emerald-400 hover:text-emerald-300 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-              >
-                {{ kitBusy() ? 'Working…' : '+ Gen 5 Kits' }}
-              </button>
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-start">
+            <div class="sm:col-span-4 flex flex-col gap-1">
+              <label for="loop-new-name-input" class="text-[11px] font-medium text-zinc-300">
+                Loop Name <span aria-hidden="true" class="text-rose-400">*</span>
+              </label>
+              <input
+                id="loop-new-name-input"
+                name="newLoopName"
+                type="text"
+                data-testid="loop-new-name-input"
+                placeholder="e.g. Sunday Highlife 6/8"
+                required
+                [attr.aria-invalid]="newLoopNameError() ? 'true' : null"
+                [attr.aria-describedby]="newLoopNameError() ? 'loop-new-name-err' : null"
+                class="rounded border bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none focus:ring-1"
+                [class]="newLoopNameError() ? 'border-rose-500 focus:ring-rose-500' : 'border-zinc-700 focus:ring-cyan-500/60'"
+                [ngModelOptions]="{ standalone: true }"
+                [ngModel]="newLoopName()"
+                (ngModelChange)="onNewLoopNameInput($event)"
+              />
+              @if (newLoopNameError(); as err) {
+                <p id="loop-new-name-err" role="alert" class="text-[11px] text-rose-300">{{ err }}</p>
+              }
             </div>
-          </div>
-          <select
-            aria-label="Loop Studio Sound Kit"
-            class="w-full min-w-0 rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
-            [ngModel]="snap().percussion_kit_dir ?? ''"
-            (ngModelChange)="onSelectKitDir($event)"
-          >
-            <option value="">Built-In 20-Instrument Physical DSP</option>
-            @for (kit of stage.percussionKits(); track kit.id) {
-              <option [value]="kit.dir">{{ kit.name }} ({{ kit.sample_count }} WAVs)</option>
-            }
-          </select>
-        </div>
-
-        <div class="min-w-0">
-          <div class="flex items-center justify-between gap-1 text-[10px] uppercase tracking-wider text-zinc-400 mb-1">
-            <span class="shrink-0">Starter Style</span>
-            <button
-              type="button"
-              (click)="onNewBlankPattern($any(draft().bars_in_cycle))"
-              class="text-[10px] text-zinc-300 hover:text-white cursor-pointer whitespace-nowrap"
-            >
-              + Blank {{ draft().bars_in_cycle }}B
-            </button>
-          </div>
-          <div class="flex gap-1.5 min-w-0">
-            <select
-              aria-label="Starter Style Preset"
-              class="flex-1 min-w-0 rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
-              [ngModel]="selectedStylePreset()"
-              (ngModelChange)="selectedStylePreset.set($event)"
-            >
-              @for (opt of styleOptions; track opt.value) {
-                <option [value]="opt.value">[{{ opt.group }}] {{ opt.label }}</option>
-              }
-            </select>
-            <button
-              hlmBtn
-              variant="outline"
-              size="xs"
-              type="button"
-              data-testid="loop-clone-style-btn"
-              (click)="onLoadStylePreset(selectedStylePreset())"
-              class="text-[11px] shrink-0 whitespace-nowrap"
-            >
-              Load Style
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Right Card: Session / Loop Title, Saved Sessions & Saved Single Loops -->
-    <div hlmCard class="lg:col-span-6 min-w-0 bg-zinc-900 border-zinc-800 p-3.5 space-y-2">
-      <div class="flex flex-wrap items-center gap-2">
-        <div class="flex-1 min-w-40">
-          <div class="text-[10px] uppercase tracking-wider text-zinc-400 mb-1">Session / Loop Title</div>
-          <input
-            type="text"
-            data-testid="loop-studio-title-input"
-            aria-label="Custom Loop Title"
-            placeholder="e.g. Sunday Alujo Praise Session"
-            class="w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100"
-            [ngModel]="draft().name"
-            (ngModelChange)="onDraftNameChange($event)"
-          />
-        </div>
-        <div class="w-44">
-          <div class="text-[10px] uppercase tracking-wider text-zinc-400 mb-1">
-            Sessions ({{ stage.drumLoopSessions().length }}) / Loops ({{ stage.percussionLoops().length }})
-          </div>
-          <select
-            aria-label="Load Saved Session or Loop"
-            data-testid="loop-studio-saved-select"
-            class="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
-            [ngModel]="activeSessionId() ? 'session:' + activeSessionId() : draft().id"
-            (ngModelChange)="$event.startsWith('session:') ? onLoadSavedSession($event.slice(8)) : onLoadSavedLoop($event)"
-          >
-            <option value="">— Current Draft —</option>
-            @if (stage.drumLoopSessions().length > 0) {
-              <optgroup label="Multi-Section Drum Sessions">
-                @for (sess of stage.drumLoopSessions(); track sess.id) {
-                  <option [value]="'session:' + sess.id">
-                    ★ {{ sess.name }} ({{ sess.sections.length }} sec)
-                  </option>
-                }
-              </optgroup>
-            }
-            @if (stage.percussionLoops().length > 0) {
-              <optgroup label="Single-Pattern Custom Loops">
-                @for (loop of stage.percussionLoops(); track loop.id) {
-                  <option [value]="loop.id">
-                    {{ loop.name }} ({{ loop.bars_in_cycle }}B • {{ loop.hits.length }} hits)
-                  </option>
-                }
-              </optgroup>
-            }
-          </select>
-        </div>
-        <div class="flex items-end gap-1.5 pt-4">
-          <button
-            hlmBtn
-            variant="default"
-            size="xs"
-            type="button"
-            data-testid="loop-save-session-btn"
-            (click)="onSaveSessionPreset()"
-            class="bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold"
-            title="Save all sections (Quiet, Groove, Build, Full) + instrument rack + tuning as a reusable Drum Loop Session"
-          >
-            Save Session
-          </button>
-          <button
-            hlmBtn
-            variant="default"
-            size="xs"
-            type="button"
-            data-testid="loop-studio-save-btn"
-            (click)="onSaveLoop()"
-            class="bg-emerald-600 hover:bg-emerald-500 text-white"
-            title="Save the active section pattern as a reusable single custom loop"
-          >
-            Save Loop
-          </button>
-          @if (stage.percussionLoops().length > 0 || stage.drumLoopSessions().length > 0) {
-            <button
-              hlmBtn
-              variant="outline"
-              size="xs"
-              type="button"
-              (click)="activeSessionId() ? onDeleteSavedSession(activeSessionId()) : onDeleteLoop(draft().id)"
-              class="border-red-500/40 text-red-300 hover:bg-red-500/10"
-            >
-              Delete
-            </button>
-          }
-        </div>
-      </div>
-      @if (saveStatus()) {
-        <div class="text-[11px] text-emerald-300" role="status" aria-live="polite">{{ saveStatus() }}</div>
-      }
-    </div>
-  </section>
-
-  <!-- Main Sequencer Card: Per-Section Builder + Extensible Instrument Palette + Matrix -->
-  <section hlmCard class="bg-zinc-900 border-zinc-800 p-3.5 space-y-3" data-testid="loop-studio-sequencer">
-    <!-- Phase 2: Multi-Section Drum Loop Session Tabs (Quiet / Groove / Build / Full) -->
-    <div
-      data-testid="loop-studio-sections-bar"
-      class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-zinc-800"
-    >
-      <div class="flex flex-wrap items-center gap-1.5">
-        <span class="text-[10px] uppercase tracking-wider font-semibold text-zinc-400 mr-1">
-          Loop Sections:
-        </span>
-        @for (sec of sessionSections(); track sec.id) {
-          @let isSecActive = activeSectionId() === sec.id;
-          <div class="inline-flex items-center">
-            <button
-              type="button"
-              [attr.data-testid]="'loop-studio-section-tab-' + sec.id"
-              (click)="onSelectSectionTab(sec.id)"
-              class="rounded-md border px-3 py-1.5 text-xs font-semibold cursor-pointer flex items-center gap-1.5 transition-colors"
-              [class]="isSecActive
-                ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100 ring-1 ring-emerald-400/40'
-                : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'"
-            >
-              <span
-                class="h-2 w-2 rounded-full"
-                [class]="sec.color === 'cyan'
-                  ? 'bg-cyan-400'
-                  : sec.color === 'emerald'
-                    ? 'bg-emerald-400'
-                    : sec.color === 'amber'
-                      ? 'bg-amber-400'
-                      : sec.color === 'rose'
-                        ? 'bg-rose-400'
-                        : 'bg-violet-400'"
-              ></span>
-              <span>{{ sec.name }}</span>
-              <span class="font-mono text-[10px] opacity-75">({{ sectionHitCount(sec) }})</span>
-            </button>
-          </div>
-        }
-        @if (sessionSections().length < 9) {
-          <button
-            type="button"
-            data-testid="loop-studio-add-section-btn"
-            (click)="onAddSessionSection()"
-            class="rounded-md border border-dashed border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-300 hover:border-violet-400 hover:text-violet-200 cursor-pointer"
-          >
-            + Section
-          </button>
-        }
-      </div>
-
-      @if (activeSection(); as curSec) {
-        <div class="flex flex-wrap items-center gap-2 text-xs">
-          <div class="flex items-center gap-1">
-            <span class="text-[10px] uppercase text-zinc-500">Copy from:</span>
-            <select
-              aria-label="Copy Another Section Pattern"
-              data-testid="loop-studio-copy-section-select"
-              class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-200"
-              [ngModel]="''"
-              (ngModelChange)="onCopySectionIntoActive($event)"
-            >
-              <option value="">Choose section…</option>
-              @for (src of sessionSections(); track src.id) {
-                @if (src.id !== curSec.id) {
-                  <option [value]="src.id">{{ src.name }} → {{ curSec.name }}</option>
-                }
-              }
-            </select>
-          </div>
-          <label class="inline-flex items-center gap-1 text-[11px] text-zinc-400">
-            <span>Level</span>
-            <input
-              type="number"
-              min="35"
-              max="125"
-              step="5"
-              class="w-14 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-1 font-mono text-zinc-100"
-              [ngModel]="(curSec.gain_scale * 100) | number: '1.0-0'"
-              (ngModelChange)="onUpdateActiveSectionGainScale($event)"
-            />
-            <span>%</span>
-          </label>
-          @if (sessionSections().length > 1) {
-            <button
-              type="button"
-              (click)="onRemoveSessionSection(curSec.id)"
-              class="rounded border border-rose-500/40 px-2 py-1 text-[11px] text-rose-300 hover:bg-rose-500/15 cursor-pointer"
-              title="Remove active section"
-            >
-              Remove
-            </button>
-          }
-        </div>
-      }
-    </div>
-
-    <!-- Bar Tabs + Variation Tools + Add Instrument Palette Trigger -->
-    <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-zinc-800">
-      <!-- Bar Selector Tabs -->
-      <div class="flex flex-wrap items-center gap-1.5">
-        <span class="text-[10px] uppercase tracking-wider text-zinc-500 mr-1">Edit Bar:</span>
-        @for (barIdx of barIndices(); track barIdx) {
-          <button
-            type="button"
-            [attr.data-testid]="'loop-bar-tab-' + barIdx"
-            (click)="barScope.set($any(barIdx))"
-            class="rounded-md border px-3 py-1 text-xs font-semibold cursor-pointer flex items-center gap-1.5"
-            [class]="barScope() === barIdx
-              ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-              : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'"
-          >
-            <span>Bar {{ barIdx + 1 }}</span>
-            @if (playingBarIndex() === barIdx) {
-              <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-ping"></span>
-            }
-          </button>
-        }
-        @if (draft().bars_in_cycle > 1) {
-          <button
-            type="button"
-            data-testid="loop-bar-tab-all"
-            (click)="barScope.set('all')"
-            class="rounded-md border px-3 py-1 text-xs font-semibold cursor-pointer"
-            [class]="barScope() === 'all'
-              ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
-              : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'"
-          >
-            All {{ draft().bars_in_cycle }} Bars
-          </button>
-        }
-      </div>
-
-      <!-- Bar Variation Tools + Extensible Instrument Palette Toggle -->
-      <div class="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          data-testid="loop-open-palette-btn"
-          (click)="paletteDrawerOpen.set(!paletteDrawerOpen())"
-          class="rounded-md border px-2.5 py-1 text-xs font-semibold cursor-pointer transition-colors"
-          [class]="paletteDrawerOpen()
-            ? 'border-cyan-400 bg-cyan-500/20 text-cyan-100'
-            : 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'"
-        >
-          {{ paletteDrawerOpen() ? '✕ Close Palette' : '+ Add Instrument (' + rackInstrumentMetas().length + '/' + instrumentMeta.length + ')' }}
-        </button>
-
-        @if (draft().bars_in_cycle > 1) {
-          <button
-            type="button"
-            data-testid="loop-copy-bar1-all-btn"
-            (click)="onCopyBar1ToAll()"
-            class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-200 hover:border-amber-400 cursor-pointer"
-          >
-            Copy Bar 1 → All
-          </button>
-        }
-        @if (activeFocusedBar() > 0) {
-          <button
-            type="button"
-            data-testid="loop-copy-prev-bar-btn"
-            (click)="onCopyPrevBar()"
-            class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-200 hover:border-amber-400 cursor-pointer"
-          >
-            Copy Bar {{ activeFocusedBar() }} → {{ activeFocusedBar() + 1 }}
-          </button>
-        }
-        <button
-          type="button"
-          data-testid="loop-turnaround-fill-btn"
-          (click)="onAddTurnaroundFill()"
-          class="rounded border border-violet-500/40 bg-violet-500/10 px-2 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/20 cursor-pointer"
-        >
-          + Turnaround Fill (Bar {{ activeFocusedBar() + 1 }})
-        </button>
-        <button
-          type="button"
-          data-testid="loop-clear-bar-btn"
-          (click)="onClearFocusedBar()"
-          class="rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-400 hover:text-red-300 hover:border-red-500/40 cursor-pointer"
-        >
-          Clear Bar {{ activeFocusedBar() + 1 }}
-        </button>
-      </div>
-    </div>
-
-    <!-- Phase 2: Extensible 20-Instrument Palette Drawer (Drop Any Instrument Into Your Rack) -->
-    @if (paletteDrawerOpen()) {
-      <div
-        data-testid="loop-instrument-palette-drawer"
-        class="rounded-lg border border-cyan-500/40 bg-zinc-950/95 p-3 space-y-3 text-xs"
-      >
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap items-center gap-1">
-            <button
-              type="button"
-              (click)="paletteCategoryFilter.set('All')"
-              class="rounded border px-2 py-1 text-[11px] font-semibold cursor-pointer"
-              [class]="paletteCategoryFilter() === 'All'
-                ? 'border-cyan-400 bg-cyan-500/20 text-cyan-100'
-                : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'"
-            >
-              All ({{ instrumentMeta.length }})
-            </button>
-            @for (cat of instrumentCategories; track cat.id) {
-              <button
-                type="button"
-                (click)="paletteCategoryFilter.set(cat.id)"
-                class="rounded border px-2 py-1 text-[11px] font-semibold cursor-pointer"
-                [class]="paletteCategoryFilter() === cat.id
-                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
-                  : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'"
+            <div class="sm:col-span-3 flex flex-col gap-1">
+              <label for="loop-new-starter-select" class="text-[11px] font-medium text-zinc-300">
+                Start From
+              </label>
+              <select
+                id="loop-new-starter-select"
+                name="newLoopStarter"
+                data-testid="loop-new-starter-select"
+                class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
+                [ngModelOptions]="{ standalone: true }"
+                [ngModel]="newLoopStarter()"
+                (ngModelChange)="newLoopStarter.set($event)"
               >
-                {{ cat.label }}
-              </button>
-            }
-          </div>
-          <div class="flex items-center gap-2">
-            @if (paletteCategoryFilter() !== 'All') {
-              <button
-                type="button"
-                (click)="onAddCategoryToRack($any(paletteCategoryFilter()))"
-                class="rounded border border-emerald-500/50 bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
+                <option value="blank">Blank Grid</option>
+                @for (opt of styleOptions; track opt.value) {
+                  <option [value]="opt.value">[{{ opt.group }}] {{ opt.label }}</option>
+                }
+              </select>
+            </div>
+            <div class="sm:col-span-1 flex flex-col gap-1">
+              <label for="loop-new-timesig-select" class="text-[11px] font-medium text-zinc-300">
+                Meter
+              </label>
+              <select
+                id="loop-new-timesig-select"
+                name="newLoopTimeSig"
+                data-testid="loop-new-timesig-select"
+                class="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-1.5 font-mono text-xs text-zinc-100"
+                [ngModelOptions]="{ standalone: true }"
+                [ngModel]="newLoopTimeSig()"
+                (ngModelChange)="newLoopTimeSig.set($event)"
               >
-                + Add Whole Group
-              </button>
-            }
-            <input
-              type="text"
-              data-testid="loop-palette-search"
-              placeholder="Search Gangan, Djembe, Sekere, Steel…"
-              class="w-56 rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-100"
-              [ngModel]="paletteSearch()"
-              (ngModelChange)="paletteSearch.set($event)"
-            />
-          </div>
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-          @for (item of filteredPaletteMetas(); track item.instrument) {
-            @let alreadyIn = isInRack(item.instrument);
-            <div
-              class="rounded-md border p-2 flex flex-col justify-between gap-1.5 transition-colors"
-              [class]="alreadyIn
-                ? 'border-emerald-500/40 bg-emerald-950/20'
-                : 'border-zinc-800 bg-zinc-900/70 hover:border-zinc-600'"
-            >
-              <div class="flex items-start justify-between gap-1.5">
-                <div class="min-w-0">
-                  <div class="font-semibold text-zinc-100 truncate">{{ item.label }}</div>
-                  <div class="text-[10px] text-zinc-400 leading-snug">{{ item.description }}</div>
-                </div>
-                <button
-                  type="button"
-                  (click)="onAuditionInstrument(item.instrument)"
-                  class="h-6 w-6 rounded border border-zinc-700 bg-zinc-950 text-[10px] text-emerald-300 hover:border-emerald-400 cursor-pointer shrink-0"
-                  title="Preview {{ item.label }}"
+                @for (opt of timeSignatureOptions; track opt.value) {
+                  <option [value]="opt.value">{{ opt.label }}</option>
+                }
+              </select>
+            </div>
+            <div class="sm:col-span-1 flex flex-col gap-1">
+              <label for="loop-new-bpm-input" class="text-[11px] font-medium text-zinc-300">
+                BPM
+              </label>
+              <input
+                id="loop-new-bpm-input"
+                name="newLoopBpm"
+                type="text"
+                inputmode="decimal"
+                data-testid="loop-new-bpm-input"
+                class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 font-mono text-xs text-zinc-100"
+                [ngModelOptions]="{ standalone: true }"
+                [ngModel]="newLoopBpm()"
+                (ngModelChange)="newLoopBpm.set($event)"
+              />
+            </div>
+            <div class="sm:col-span-3 flex flex-col gap-1">
+              <label for="loop-new-bars-select" class="text-[11px] font-medium text-zinc-300">
+                Cycle Length
+              </label>
+              <div class="flex items-center gap-1.5">
+                <select
+                  id="loop-new-bars-select"
+                  name="newLoopBars"
+                  data-testid="loop-new-bars-select"
+                  class="flex-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
+                  [ngModelOptions]="{ standalone: true }"
+                  [ngModel]="newLoopBars()"
+                  (ngModelChange)="newLoopBars.set($any(+$event))"
                 >
-                  ▶
+                  <option [ngValue]="1">1 Bar</option>
+                  <option [ngValue]="2">2 Bars</option>
+                  <option [ngValue]="4">4 Bars</option>
+                </select>
+                <button
+                  hlmBtn
+                  size="xs"
+                  type="submit"
+                  data-testid="loop-new-confirm-btn"
+                  class="bg-cyan-500 hover:bg-cyan-400 text-zinc-950 font-semibold shrink-0 h-8"
+                >
+                  Create
                 </button>
               </div>
-              <div class="flex items-center justify-end">
-                @if (alreadyIn) {
-                  <button
-                    type="button"
-                    [attr.data-testid]="'palette-toggle-' + item.instrument"
-                    (click)="onRemoveInstrumentFromRack(item.instrument)"
-                    class="rounded border border-emerald-500/50 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:border-rose-400 hover:text-rose-200 cursor-pointer"
-                  >
-                    ✓ In Rack (Remove)
-                  </button>
-                } @else {
-                  <button
-                    type="button"
-                    [attr.data-testid]="'palette-add-' + item.instrument"
-                    (click)="onAddInstrumentToRack(item.instrument)"
-                    class="rounded border border-cyan-500/50 bg-cyan-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-cyan-100 hover:bg-cyan-500/25 cursor-pointer"
-                  >
-                    + Add to Loop
-                  </button>
-                }
-              </div>
-            </div>
-          }
-        </div>
-      </div>
-    }
-
-    <!-- Quick Groove Fillers + Paint Brush Controls -->
-    <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-      <div class="flex flex-wrap items-center gap-1.5">
-        <span class="text-zinc-500 uppercase text-[10px]">Quick Bar {{ activeFocusedBar() + 1 }} Layers:</span>
-        <button
-          type="button"
-          (click)="onQuickBarLayer('four-on-floor')"
-          class="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-zinc-300 hover:border-emerald-400 cursor-pointer"
-        >
-          + 4-on-Floor Kick
-        </button>
-        <button
-          type="button"
-          (click)="onQuickBarLayer('backbeat-claps')"
-          class="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-zinc-300 hover:border-emerald-400 cursor-pointer"
-        >
-          + 2 &amp; 4 Claps
-        </button>
-        <button
-          type="button"
-          (click)="onQuickBarLayer('16th-shaker')"
-          class="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-zinc-300 hover:border-emerald-400 cursor-pointer"
-        >
-          + Groove Shaker
-        </button>
-        <button
-          type="button"
-          (click)="onQuickBarLayer('offbeat-tambourine')"
-          class="rounded border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-zinc-300 hover:border-emerald-400 cursor-pointer"
-        >
-          + Offbeat Tamb
-        </button>
-      </div>
-
-      <!-- Paint Brush Settings -->
-      <div class="flex flex-wrap items-center gap-2.5">
-        <div class="flex items-center gap-1">
-          <span class="text-zinc-500">Gate:</span>
-          @for (lvl of ['Low', 'Medium', 'High']; track lvl) {
-            <button
-              type="button"
-              (click)="paintIntensity.set($any(lvl))"
-              class="rounded border px-1.5 py-0.5 text-[10px] cursor-pointer"
-              [class]="paintIntensity() === lvl
-                ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                : 'border-zinc-800 bg-zinc-950 text-zinc-400'"
-            >
-              {{ lvl === 'Low' ? 'All' : lvl === 'Medium' ? 'Med+' : 'High+' }}
-            </button>
-          }
-        </div>
-        <div class="flex items-center gap-1">
-          <span class="text-zinc-500">Hit:</span>
-          @for (v of ['Standard', 'Accent', 'Soft', 'Special']; track v) {
-            <button
-              type="button"
-              (click)="paintVariant.set($any(v))"
-              class="rounded border px-1.5 py-0.5 text-[10px] cursor-pointer"
-              [class]="paintVariant() === v
-                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                : 'border-zinc-800 bg-zinc-950 text-zinc-400'"
-            >
-              {{ v }}
-            </button>
-          }
-        </div>
-        <div class="flex items-center gap-1.5">
-          <span class="text-zinc-500">Vel:</span>
-          <span class="font-mono text-zinc-300 w-8">{{ paintVelocity() * 100 | number: '1.0-0' }}%</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- Active Instrument Rack Step Sequencer Grid -->
-    <div class="overflow-x-auto pb-1">
-      <div class="min-w-[880px] space-y-1">
-        <!-- Beat / Bar Header Row -->
-        <div class="grid grid-cols-[320px_1fr] items-center gap-2 text-[10px] text-zinc-500 pb-1">
-          <div class="flex items-center justify-between gap-2 pr-2">
-            <span class="uppercase tracking-wider">
-              Active Rack ({{ rackInstrumentMetas().length }}/{{ instrumentMeta.length }}) • {{ totalHitsCount() }} hits
-            </span>
-            <div class="flex items-center gap-2">
-              <button
-                type="button"
-                (click)="paletteDrawerOpen.set(!paletteDrawerOpen())"
-                class="text-[10px] font-semibold text-emerald-300 hover:text-emerald-200 cursor-pointer"
-              >
-                {{ paletteDrawerOpen() ? 'Hide Palette' : '+ Palette' }}
-              </button>
-              <button
-                type="button"
-                (click)="onResetMix()"
-                class="text-[10px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
-              >
-                Reset Mix
-              </button>
             </div>
           </div>
-          <div
-            class="grid gap-1"
-            [style.grid-template-columns]="'repeat(' + visibleStepColumns().length + ', minmax(20px, 1fr))'"
-          >
-            @for (col of visibleStepColumns(); track col.globalStep) {
-              <div
-                class="text-center font-mono leading-tight"
-                [attr.data-testid]="col.beatStart ? 'loop-beat-header-' + col.globalStep : null"
-                [class]="snap().percussion_current_step === col.globalStep
-                  ? 'text-emerald-300 font-bold'
-                  : col.barStart
-                    ? 'text-amber-300 font-semibold'
-                    : col.majorBeatStart
-                      ? 'text-zinc-200 font-semibold'
-                      : col.beatStart
-                        ? 'text-zinc-400 font-medium'
-                        : 'text-zinc-600'"
+        </form>
+      }
+
+      <!-- Top Editor Header & Compact Transport Card -->
+      <section
+        hlmCard
+        class="bg-zinc-900/95 border-zinc-800 p-3.5 space-y-3"
+        data-testid="loop-studio-transport"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
+          <div class="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+            <button
+              type="button"
+              data-testid="loop-toggle-sidebar-btn"
+              (click)="librarySidebarOpen.set(!librarySidebarOpen())"
+              class="rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-300 hover:text-white hover:border-zinc-500 cursor-pointer shrink-0"
+              [title]="librarySidebarOpen() ? 'Hide Loop Library sidebar' : 'Show Loop Library sidebar'"
+            >
+              {{ librarySidebarOpen() ? 'Hide Library' : 'Library (' + mySavedLoops().length + ')' }}
+            </button>
+
+            <input
+              type="text"
+              data-testid="loop-studio-title-input"
+              aria-label="Loop Title"
+              placeholder="Loop name..."
+              class="min-w-[180px] flex-1 max-w-[280px] rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-sm font-semibold text-zinc-100 focus:outline-none focus:ring-1 focus:ring-violet-500/60"
+              [ngModel]="draft().name"
+              (ngModelChange)="onDraftNameChange($event)"
+            />
+
+            @if (loopDirty()) {
+              <span
+                hlmBadge
+                variant="outline"
+                data-testid="loop-unsaved-badge"
+                class="border-amber-500/60 bg-amber-500/15 text-amber-200 text-[10px] shrink-0"
               >
-                @if (col.barStart && barScope() === 'all') {
-                  B{{ col.bar + 1 }}
-                } @else if (col.beatStart) {
-                  {{ col.beatNumber }}
-                } @else {
-                  ·
+                Unsaved changes
+              </span>
+            } @else if (hasSavedLoopLoaded()) {
+              <span
+                hlmBadge
+                variant="outline"
+                class="border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-[10px] shrink-0"
+              >
+                Saved
+              </span>
+            }
+
+            @if (snap().percussion_audition_playing) {
+              <span
+                hlmBadge
+                variant="outline"
+                class="border-emerald-400/60 bg-emerald-500/15 text-emerald-300 text-[10px] animate-pulse shrink-0"
+              >
+                PLAYING
+                @if (playingBarIndex(); as pBar) {
+                  • BAR {{ pBar + 1 }}/{{ draft().bars_in_cycle }}
                 }
-              </div>
+              </span>
+            }
+          </div>
+
+          <!-- Primary Action Buttons -->
+          <div class="flex flex-wrap items-center gap-1.5">
+            @if (loopDirty()) {
+              <button
+                hlmBtn
+                type="button"
+                size="sm"
+                data-testid="loop-studio-save-btn"
+                (click)="onSaveChanges()"
+                class="bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold h-9 text-xs shadow-sm ring-1 ring-amber-300/60"
+                title="Overwrite this loop in place with no popup (Cmd/Ctrl+S)"
+              >
+                Save Changes
+              </button>
+            } @else {
+              <button
+                hlmBtn
+                variant="outline"
+                type="button"
+                size="sm"
+                data-testid="loop-studio-save-btn"
+                (click)="onSaveChanges()"
+                class="h-9 text-xs"
+                title="Overwrite this loop in place with no popup (Cmd/Ctrl+S)"
+              >
+                Saved
+              </button>
+            }
+
+            <button
+              hlmBtn
+              variant="outline"
+              type="button"
+              size="sm"
+              data-testid="loop-studio-save-as-btn"
+              (click)="onOpenSaveAs()"
+              class="h-9 text-xs"
+              title="Save a duplicate copy under a new name"
+            >
+              Save As...
+            </button>
+
+            <button
+              hlmBtn
+              variant="outline"
+              type="button"
+              size="sm"
+              data-testid="loop-attach-menu-btn"
+              [attr.aria-expanded]="attachPanelOpen()"
+              (click)="onToggleAttachPanel()"
+              class="h-9 text-xs border-violet-500/50 text-violet-200 hover:bg-violet-500/15 font-semibold"
+            >
+              Attach to Setlist ▾
+            </button>
+
+            @if (hasSavedLoopLoaded()) {
+              @if (confirmDeleteLoopKey() === '__active__') {
+                <div class="inline-flex items-center gap-1 rounded-md border border-rose-500/50 bg-rose-950/40 px-2 py-1 text-[11px]">
+                  <span class="text-rose-200">Delete?</span>
+                  <button
+                    type="button"
+                    data-testid="loop-header-confirm-delete-btn"
+                    (click)="onConfirmDeleteActiveLoop()"
+                    class="rounded bg-rose-600 hover:bg-rose-500 px-2 py-0.5 text-[10px] font-semibold text-white cursor-pointer"
+                  >
+                    Yes
+                  </button>
+                  <button
+                    type="button"
+                    (click)="cancelDeleteLoop()"
+                    class="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-300 cursor-pointer"
+                  >
+                    No
+                  </button>
+                </div>
+              } @else {
+                <button
+                  hlmBtn
+                  variant="ghost"
+                  type="button"
+                  size="sm"
+                  data-testid="loop-header-delete-btn"
+                  (click)="requestDeleteLoop('__active__')"
+                  class="h-9 text-xs text-rose-300 hover:bg-rose-500/15 hover:text-rose-200"
+                >
+                  Delete
+                </button>
+              }
             }
           </div>
         </div>
 
-        <!-- Dynamic Active Rack Rows -->
-        @for (meta of rackInstrumentMetas(); track meta.instrument) {
-          @let ch = getChannelConfig(meta.instrument);
-          <div
-            [attr.data-testid]="'loop-rack-row-' + meta.instrument"
-            class="grid grid-cols-[320px_1fr] items-center gap-2 rounded bg-zinc-950/60 px-2 py-1 border border-zinc-800/70"
+        <!-- Inline Save As Popover -->
+        @if (saveAsOpen()) {
+          <form
+            data-testid="loop-save-as-drawer"
+            (ngSubmit)="onConfirmSaveAs()"
+            class="rounded-lg border border-cyan-500/40 bg-cyan-950/20 px-3 py-2.5 flex flex-wrap items-center gap-2 text-xs"
           >
-            <!-- Instrument Header + Audition + Gain + Tune/Key + WAV + Mute/Solo/Remove -->
-            <div class="flex items-center gap-1 pr-1">
-              <button
-                type="button"
-                (click)="onAuditionInstrument(meta.instrument)"
-                class="h-6 w-6 rounded border border-zinc-700 bg-zinc-900 text-[10px] text-emerald-300 hover:border-emerald-400 cursor-pointer shrink-0"
-                title="Audition {{ meta.label }}"
-              >
-                ▶
-              </button>
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center justify-between gap-1">
-                  <select
-                    [attr.data-testid]="'loop-rack-swap-' + meta.instrument"
-                    [attr.aria-label]="'Instrument for ' + meta.label + ' row'"
-                    [title]="meta.label + ': ' + meta.description + ' (change to swap instrument)'"
-                    class="min-w-0 flex-1 max-w-[118px] truncate rounded border border-transparent hover:border-zinc-700 bg-transparent focus:bg-zinc-900 px-0.5 py-0 text-[11px] font-medium cursor-pointer focus:outline-none focus:border-cyan-500/60"
-                    [class]="ch.enabled ? 'text-zinc-200' : 'text-zinc-500 line-through'"
-                    [ngModel]="meta.instrument"
-                    (ngModelChange)="onSwapRackInstrument(meta.instrument, $event)"
+            <label for="loop-save-as-name-input" class="font-semibold text-cyan-200 shrink-0">
+              Duplicate as:
+            </label>
+            <input
+              id="loop-save-as-name-input"
+              name="saveAsName"
+              type="text"
+              data-testid="loop-save-as-name-input"
+              class="flex-1 min-w-[200px] rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-xs text-zinc-100"
+              [ngModelOptions]="{ standalone: true }"
+              [ngModel]="saveAsName()"
+              (ngModelChange)="saveAsName.set($event); saveAsError.set(null)"
+            />
+            <button
+              hlmBtn
+              size="xs"
+              type="submit"
+              data-testid="loop-save-as-confirm-btn"
+              class="bg-cyan-500 hover:bg-cyan-400 text-zinc-950 font-semibold"
+            >
+              Save Duplicate
+            </button>
+            <button
+              hlmBtn
+              variant="ghost"
+              size="xs"
+              type="button"
+              (click)="saveAsOpen.set(false)"
+            >
+              Cancel
+            </button>
+            @if (saveAsError(); as err) {
+              <span class="w-full text-[11px] text-rose-300" role="alert">{{ err }}</span>
+            }
+          </form>
+        }
+
+        <!-- Inline Attach to Setlist Panel -->
+        @if (attachPanelOpen()) {
+          <div
+            data-testid="loop-attach-panel"
+            class="rounded-lg border border-violet-500/40 bg-violet-950/20 p-3 space-y-3 text-xs"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="inline-flex rounded-md border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  data-testid="loop-attach-tab-songs"
+                  (click)="attachTab.set('songs')"
+                  class="rounded px-2.5 py-1 cursor-pointer"
+                  [class]="attachTab() === 'songs' ? 'bg-violet-500/25 text-violet-100 font-semibold' : 'text-zinc-400 hover:text-zinc-200'"
+                >
+                  Specific Song(s)
+                </button>
+                <button
+                  type="button"
+                  data-testid="loop-attach-tab-setlist"
+                  (click)="attachTab.set('setlist')"
+                  class="rounded px-2.5 py-1 cursor-pointer"
+                  [class]="attachTab() === 'setlist' ? 'bg-violet-500/25 text-violet-100 font-semibold' : 'text-zinc-400 hover:text-zinc-200'"
+                >
+                  Entire Setlist ({{ snap().setlist_items.length }})
+                </button>
+                <button
+                  type="button"
+                  data-testid="loop-attach-tab-new-slot"
+                  (click)="attachTab.set('new-slot')"
+                  class="rounded px-2.5 py-1 cursor-pointer"
+                  [class]="attachTab() === 'new-slot' ? 'bg-violet-500/25 text-violet-100 font-semibold' : 'text-zinc-400 hover:text-zinc-200'"
+                >
+                  + New Loop Song
+                </button>
+              </div>
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="loop-use-on-stage-btn"
+                  (click)="onUseOnLiveStage()"
+                  class="rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/20 cursor-pointer"
+                >
+                  Use on Live Stage Now →
+                </button>
+                <button
+                  hlmBtn
+                  variant="ghost"
+                  size="xs"
+                  type="button"
+                  (click)="attachPanelOpen.set(false)"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            @if (attachTab() === 'songs') {
+              @if (snap().setlist_items.length === 0) {
+                <p class="text-zinc-400">
+                  Your setlist has no songs yet. Switch to "+ New Loop Song" to add this loop directly to the setlist.
+                </p>
+              } @else {
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <label class="text-[11px] text-zinc-300 inline-flex items-center gap-1.5">
+                      <span>Mode:</span>
+                      <select
+                        aria-label="Loop Attach Mode"
+                        class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-100"
+                        [ngModel]="attachMode()"
+                        (ngModelChange)="attachMode.set($event)"
+                      >
+                        <option value="smart">Smart (Layer on songs, Loop on loop songs)</option>
+                        <option value="Layer">Layer with Song Stems</option>
+                        <option value="PercussionOnly">Percussion Only</option>
+                      </select>
+                    </label>
+                    <label class="inline-flex items-center gap-1.5 text-[11px] text-zinc-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        class="rounded border-zinc-600 bg-zinc-950 accent-violet-500"
+                        [ngModel]="attachSyncTempoMeter()"
+                        (ngModelChange)="attachSyncTempoMeter.set($event)"
+                      />
+                      <span>Sync BPM &amp; meter</span>
+                    </label>
+                  </div>
+                  <div class="flex items-center gap-2 text-[11px]">
+                    <button type="button" (click)="selectAllAttachSlots()" class="text-violet-300 hover:underline cursor-pointer">Select All</button>
+                    <button type="button" (click)="clearAttachSlots()" class="text-zinc-400 hover:underline cursor-pointer">Clear</button>
+                  </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-40 overflow-y-auto">
+                  @for (it of snap().setlist_items; track it.slot) {
+                    <label
+                      class="rounded border px-2.5 py-1.5 flex items-center gap-2 cursor-pointer transition-colors"
+                      [class]="isAttachSlotChecked(it.slot)
+                        ? 'border-violet-400 bg-violet-500/15 text-zinc-100'
+                        : 'border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-zinc-600'"
+                    >
+                      <input
+                        type="checkbox"
+                        [attr.data-testid]="'loop-attach-song-checkbox-' + it.slot"
+                        class="rounded border-zinc-600 bg-zinc-950 accent-violet-500"
+                        [checked]="isAttachSlotChecked(it.slot)"
+                        (change)="toggleAttachSlot(it.slot)"
+                      />
+                      <span class="font-mono text-[10px] text-zinc-400">#{{ it.slot + 1 }}</span>
+                      <span class="truncate flex-1 font-medium">{{ it.title }}</span>
+                      <span class="text-[10px] font-mono text-zinc-500">{{ it.effective_bpm | number: '1.0-0' }}</span>
+                    </label>
+                  }
+                </div>
+                <div class="flex justify-end">
+                  <button
+                    hlmBtn
+                    size="xs"
+                    type="button"
+                    data-testid="loop-attach-selected-songs-btn"
+                    [disabled]="attachSelectedSlots().length === 0"
+                    (click)="onAttachToSelectedSongs()"
+                    class="bg-violet-500 hover:bg-violet-400 text-white font-semibold"
                   >
-                    @for (group of allInstrumentsByCategory; track group.id) {
-                      <optgroup [label]="group.label" class="bg-zinc-950 text-zinc-400">
-                        @for (opt of group.items; track opt.instrument) {
-                          <option
-                            [value]="opt.instrument"
-                            [disabled]="opt.instrument !== meta.instrument && isInRack(opt.instrument)"
-                            class="bg-zinc-950 text-zinc-100"
-                          >
-                            {{ opt.shortLabel }} ({{ opt.label }})
-                          </option>
-                        }
-                      </optgroup>
+                    Attach to Selected ({{ attachSelectedSlots().length }})
+                  </button>
+                </div>
+              }
+            } @else if (attachTab() === 'setlist') {
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="space-y-1">
+                  <div class="font-semibold text-zinc-100">
+                    Apply "{{ draft().name || 'Loop' }}" to every song in "{{ snap().setlist_name }}"
+                  </div>
+                  <p class="text-[11px] text-zinc-400">
+                    Saves this loop first, then updates all {{ snap().setlist_items.length }} slot(s) in your active setlist in one click.
+                  </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Entire Setlist Attach Mode"
+                    class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-100"
+                    [ngModel]="attachMode()"
+                    (ngModelChange)="attachMode.set($event)"
+                  >
+                    <option value="smart">Smart (Layer on songs, Loop on loop songs)</option>
+                    <option value="Layer">Layer with Song Stems</option>
+                    <option value="PercussionOnly">Percussion Only</option>
+                  </select>
+                  <button
+                    hlmBtn
+                    size="xs"
+                    type="button"
+                    data-testid="loop-attach-entire-setlist-btn"
+                    [disabled]="snap().setlist_items.length === 0"
+                    (click)="onAttachToEntireSetlist()"
+                    class="bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold"
+                  >
+                    Attach to Entire Setlist ({{ snap().setlist_items.length }} Songs)
+                  </button>
+                </div>
+              </div>
+            } @else {
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                <div class="sm:col-span-5 space-y-1">
+                  <label class="text-[11px] text-zinc-300" for="loop-attach-slot-title">Loop Song Title</label>
+                  <input
+                    id="loop-attach-slot-title"
+                    type="text"
+                    class="w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100"
+                    [ngModel]="attachNewSlotTitle()"
+                    (ngModelChange)="attachNewSlotTitle.set($event)"
+                  />
+                </div>
+                <div class="sm:col-span-2 space-y-1">
+                  <label class="text-[11px] text-zinc-300" for="loop-attach-slot-key">Key</label>
+                  <select
+                    id="loop-attach-slot-key"
+                    class="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 font-mono text-xs text-zinc-100"
+                    [ngModel]="attachNewSlotKey()"
+                    (ngModelChange)="attachNewSlotKey.set($event)"
+                  >
+                    @for (k of chromaticKeys; track k) {
+                      <option [value]="k">{{ k }}</option>
+                      <option [value]="k + 'm'">{{ k }}m</option>
                     }
                   </select>
-                  @if (meta.instrument === 'SteelDrum') {
-                    <button
-                      type="button"
-                      [attr.data-testid]="'loop-key-follow-' + meta.instrument"
-                      (click)="onToggleInstrumentKeyFollow(meta.instrument)"
-                      class="rounded border px-1 py-0 text-[9px] font-mono font-semibold cursor-pointer shrink-0"
-                      [class]="ch.follow_song_key
-                        ? 'border-violet-400 bg-violet-500/20 text-violet-200'
-                        : 'border-zinc-700 bg-zinc-900 text-zinc-400'"
-                      title="Auto-tune Steel Drum to active song key"
-                    >
-                      {{ ch.follow_song_key ? 'Key ' + snap().current_key : 'Key:Off' }}
-                    </button>
-                  } @else if (ch.tune_semitones) {
-                    <span class="text-[9px] font-mono text-amber-300 shrink-0">
-                      {{ (ch.tune_semitones ?? 0) > 0 ? '+' : '' }}{{ ch.tune_semitones }}st
-                    </span>
-                  }
+                </div>
+                <div class="sm:col-span-2 space-y-1">
+                  <label class="text-[11px] text-zinc-300" for="loop-attach-slot-sec">Section</label>
+                  <select
+                    id="loop-attach-slot-sec"
+                    class="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
+                    [ngModel]="attachNewSlotSectionId()"
+                    (ngModelChange)="attachNewSlotSectionId.set($event)"
+                  >
+                    <option value="">None</option>
+                    @for (sec of snap().setlist_sections; track sec.id) {
+                      <option [value]="sec.id">{{ sec.name }}</option>
+                    }
+                  </select>
+                </div>
+                <div class="sm:col-span-3">
+                  <button
+                    hlmBtn
+                    size="xs"
+                    type="button"
+                    data-testid="loop-add-session-to-setlist-btn"
+                    (click)="onAddSessionToSetlist()"
+                    class="w-full bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold h-8"
+                  >
+                    + Add as New Loop Song
+                  </button>
+                </div>
+              </div>
+            }
+          </div>
+        }
+
+        @if (saveStatus()) {
+          <div class="text-[11px] text-emerald-300" role="status" aria-live="polite">{{ saveStatus() }}</div>
+        }
+
+        <!-- Compact Transport Strip -->
+        <div class="flex flex-wrap items-end justify-between gap-3 pt-2 border-t border-zinc-800/80">
+          <div class="flex flex-wrap items-end gap-3">
+            <!-- Tempo Helpers (Play, Click & BPM Dial live in the top header) -->
+            <div class="space-y-1">
+              <div class="text-[10px] uppercase tracking-wider text-zinc-400">Tempo Tools</div>
+              <div class="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="loop-sync-setlist-bpm-btn"
+                  (click)="onSyncToSetlistBpm()"
+                  class="rounded border px-2 py-1.5 text-xs font-semibold cursor-pointer"
+                  [class]="followSetlistBpm()
+                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                    : 'border-amber-500/50 bg-amber-500/15 text-amber-300 hover:border-amber-400'"
+                  title="Keep loop tempo matched to the active Live Stage song BPM"
+                >
+                  {{ followSetlistBpm() ? 'Synced (' + (snap().current_bpm | number: '1.0-0') + ')' : 'Sync (' + (snap().current_bpm | number: '1.0-0') + ')' }}
+                </button>
+                <button
+                  type="button"
+                  (click)="onTapTempo()"
+                  class="rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs font-medium text-amber-300 hover:border-amber-400 cursor-pointer"
+                  title="Tap repeatedly to set the Loop BPM"
+                >
+                  Tap
+                </button>
+              </div>
+            </div>
+
+            <!-- Time Signature -->
+            <div class="w-[106px] space-y-1">
+              <div class="flex items-center justify-between gap-1 text-[10px] uppercase tracking-wider text-zinc-400">
+                <label for="loop-studio-time-sig-select" class="cursor-pointer">Time Sig</label>
+                @if (canSyncContextTimeSig()) {
+                  <button
+                    type="button"
+                    data-testid="loop-sync-time-sig-btn"
+                    (click)="onSyncToContextTimeSig()"
+                    class="rounded border border-amber-500/50 bg-amber-500/15 px-1 py-0 text-[9px] font-semibold text-amber-300 cursor-pointer"
+                  >
+                    Match {{ contextTimeSignatureLabel() }}
+                  </button>
+                }
+              </div>
+              <select
+                id="loop-studio-time-sig-select"
+                data-testid="loop-studio-time-sig-select"
+                class="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs font-mono text-zinc-100"
+                [ngModel]="draftTimeSignatureKey()"
+                (ngModelChange)="onSetTimeSignature($event)"
+              >
+                @for (opt of timeSignatureOptions; track opt.value) {
+                  <option [value]="opt.value">{{ opt.label }}</option>
+                }
+              </select>
+            </div>
+
+            <!-- Cycle Length -->
+            <div class="w-[162px] space-y-1">
+              <div class="text-[10px] uppercase tracking-wider text-zinc-400">Cycle</div>
+              <div class="grid grid-cols-3 gap-1">
+                @for (bars of [1, 2, 4]; track bars) {
+                  <button
+                    type="button"
+                    [attr.data-testid]="'loop-cycle-bars-' + bars"
+                    (click)="onSetBarsInCycle($any(bars))"
+                    class="rounded border py-1.5 text-xs font-semibold cursor-pointer"
+                    [class]="draft().bars_in_cycle === bars
+                      ? 'border-violet-400 bg-violet-500/20 text-violet-200'
+                      : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'"
+                  >
+                    {{ bars }}B
+                  </button>
+                }
+              </div>
+            </div>
+          </div>
+
+          <!-- Progressive Disclosure Toggles -->
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="loop-sound-mix-toggle"
+              [attr.aria-expanded]="soundMixOpen()"
+              (click)="soundMixOpen.set(!soundMixOpen())"
+              class="rounded-md border px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors"
+              [class]="soundMixOpen()
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                : 'border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-zinc-500'"
+            >
+              Sound &amp; Mix {{ soundMixOpen() ? '▴' : '▾' }}
+            </button>
+            <button
+              type="button"
+              data-testid="loop-export-toggle"
+              [attr.aria-expanded]="exportDrawerOpen()"
+              (click)="exportDrawerOpen.set(!exportDrawerOpen())"
+              class="rounded-md border px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors"
+              [class]="exportDrawerOpen()
+                ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                : 'border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-zinc-500'"
+            >
+              Export WAV {{ exportDrawerOpen() ? '▴' : '▾' }}
+            </button>
+          </div>
+        </div>
+
+        <!-- Collapsible Sound & Mix Drawer -->
+        @if (soundMixOpen()) {
+          <div
+            data-testid="loop-sound-mix-drawer"
+            class="rounded-lg border border-zinc-800 bg-zinc-950/80 p-3 grid grid-cols-1 md:grid-cols-12 gap-3 items-end text-xs"
+          >
+            <div class="md:col-span-4 space-y-1">
+              <div class="flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-400">
+                <span>Sound Kit</span>
+                <div class="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="loop-import-sample-pack-btn"
+                    (click)="onImportSamplePackFolder()"
+                    [disabled]="kitBusy()"
+                    class="text-[10px] font-semibold text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                  >
+                    + Import Pack
+                  </button>
+                  <button
+                    type="button"
+                    (click)="onGenerateStudioKits()"
+                    [disabled]="kitBusy()"
+                    class="text-[10px] font-semibold text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                  >
+                    {{ kitBusy() ? 'Working...' : '+ Gen 5 Kits' }}
+                  </button>
+                </div>
+              </div>
+              <select
+                aria-label="Loop Studio Sound Kit"
+                class="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-100"
+                [ngModel]="snap().percussion_kit_dir ?? ''"
+                (ngModelChange)="onSelectKitDir($event)"
+              >
+                <option value="">Built-In 20-Instrument DSP</option>
+                @for (kit of stage.percussionKits(); track kit.id) {
+                  <option [value]="kit.dir">{{ kit.name }} ({{ kit.sample_count }} WAVs)</option>
+                }
+              </select>
+            </div>
+
+            <div class="md:col-span-3 space-y-1">
+              <label for="loop-studio-grid-select" class="block text-[10px] uppercase tracking-wider text-zinc-400">
+                Grid ({{ draftTimeSignatureKey() }})
+              </label>
+              <select
+                id="loop-studio-grid-select"
+                data-testid="loop-studio-grid-select"
+                class="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-100"
+                [ngModel]="draft().steps_per_bar"
+                (ngModelChange)="onSetSubdivision(+$event)"
+              >
+                @for (opt of gridSubdivisionOptions(); track opt.stepsPerBar) {
+                  <option [ngValue]="opt.stepsPerBar">{{ opt.label }}</option>
+                }
+              </select>
+            </div>
+
+            <div class="md:col-span-2 space-y-1">
+              <div class="text-[10px] uppercase tracking-wider text-zinc-400">Preview Gate</div>
+              <div class="grid grid-cols-3 gap-1">
+                @for (lvl of ['Low', 'Medium', 'High']; track lvl) {
+                  <button
+                    type="button"
+                    (click)="onSetIntensity($any(lvl))"
+                    class="rounded border py-1 text-[10px] font-semibold cursor-pointer"
+                    [class]="snap().percussion_intensity === lvl
+                      ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                      : 'border-zinc-800 bg-zinc-900 text-zinc-400'"
+                  >
+                    {{ lvl === 'Medium' ? 'Med' : lvl }}
+                  </button>
+                }
+              </div>
+            </div>
+
+            <div class="md:col-span-3 grid grid-cols-3 gap-2">
+              <div class="space-y-1">
+                <div class="flex justify-between text-[10px] text-zinc-400">
+                  <span>Swing</span>
+                  <span class="font-mono">{{ draft().swing * 100 | number: '1.0-0' }}%</span>
+                </div>
+                <hlm-slider
+                  [min]="0"
+                  [max]="0.35"
+                  [step]="0.01"
+                  [value]="[draft().swing]"
+                  (valueChange)="onSwingSlider($event)"
+                />
+              </div>
+              <div class="space-y-1">
+                <div class="flex justify-between text-[10px] text-zinc-400">
+                  <span>Room</span>
+                  <span class="font-mono">{{ snap().percussion_room_mix * 100 | number: '1.0-0' }}%</span>
+                </div>
+                <hlm-slider
+                  [min]="0"
+                  [max]="1"
+                  [step]="0.01"
+                  [value]="[snap().percussion_room_mix]"
+                  (valueChange)="onRoomSlider($event)"
+                />
+              </div>
+              <div class="space-y-1">
+                <div class="flex justify-between text-[10px] text-zinc-400">
+                  <span>Gain</span>
+                  <span class="font-mono">{{ snap().percussion_gain * 100 | number: '1.0-0' }}%</span>
                 </div>
                 <hlm-slider
                   [min]="0"
                   [max]="1.5"
                   [step]="0.01"
-                  [value]="[ch.gain]"
-                  (valueChange)="onChannelGainSlider(meta.instrument, $event)"
+                  [value]="[snap().percussion_gain]"
+                  (valueChange)="onMasterGainSlider($event)"
                 />
               </div>
+            </div>
+          </div>
+        }
 
-              <!-- Compact Tune -/+ -->
-              <div class="inline-flex items-center rounded border border-zinc-800 bg-zinc-900 shrink-0" title="Tune pitch ±12 semitones">
-                <button
-                  type="button"
-                  (click)="onAdjustInstrumentTune(meta.instrument, -1)"
-                  class="px-1 h-6 text-[10px] text-zinc-400 hover:text-amber-300 cursor-pointer"
-                  aria-label="Tune down 1 semitone"
+        <!-- Collapsible Export Multi-Stem WAV Drawer -->
+        @if (exportDrawerOpen()) {
+          <div
+            data-testid="loop-studio-export"
+            class="rounded-lg border border-amber-500/30 bg-zinc-950/80 p-3 space-y-2.5 text-xs"
+          >
+            <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+              <div class="sm:col-span-5 space-y-1">
+                <label class="text-[10px] uppercase tracking-wider text-zinc-400" for="loop-export-title">
+                  Song Bundle Title
+                </label>
+                <input
+                  id="loop-export-title"
+                  type="text"
+                  class="w-full rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100"
+                  [ngModel]="exportTitle()"
+                  (ngModelChange)="exportTitle.set($event)"
+                />
+              </div>
+              <div class="sm:col-span-2 space-y-1">
+                <label class="text-[10px] uppercase tracking-wider text-zinc-400" for="loop-export-bars">
+                  Bars
+                </label>
+                <select
+                  id="loop-export-bars"
+                  class="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-100"
+                  [ngModel]="exportBars()"
+                  (ngModelChange)="exportBars.set(+$event)"
                 >
-                  −
-                </button>
+                  <option [ngValue]="8">8 Bars</option>
+                  <option [ngValue]="16">16 Bars</option>
+                  <option [ngValue]="32">32 Bars</option>
+                  <option [ngValue]="64">64 Bars</option>
+                </select>
+              </div>
+              <div class="sm:col-span-2 flex items-center gap-2 pb-1.5">
+                <hlm-switch
+                  [checked]="exportDynamic()"
+                  (checkedChange)="exportDynamic.set($event)"
+                />
+                <span class="text-xs text-zinc-300">Dynamic</span>
+              </div>
+              <div class="sm:col-span-3">
                 <button
+                  hlmBtn
                   type="button"
-                  (click)="onAdjustInstrumentTune(meta.instrument, 1)"
-                  class="px-1 h-6 text-[10px] text-zinc-400 hover:text-amber-300 cursor-pointer border-l border-zinc-800"
-                  aria-label="Tune up 1 semitone"
+                  data-testid="loop-studio-export-btn"
+                  [disabled]="exportBusy()"
+                  (click)="onExportSongBundle()"
+                  class="w-full bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold h-8 text-xs"
                 >
-                  +
+                  {{ exportBusy() ? 'Rendering...' : 'Export Multi-Stem WAV' }}
                 </button>
               </div>
+            </div>
+            @if (exportStatus()) {
+              <div class="rounded border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200">
+                {{ exportStatus() }}
+              </div>
+            }
+          </div>
+        }
+      </section>
 
-              <!-- Per-Instrument Custom WAV Dropper -->
-              @if (ch.sample_path) {
+      <!-- Main Sequencer Card -->
+      <section hlmCard class="bg-zinc-900 border-zinc-800 p-3.5 space-y-3" data-testid="loop-studio-sequencer">
+        <!-- Section Tabs (Quiet / Groove / Build / Full) -->
+        <div
+          data-testid="loop-studio-sections-bar"
+          class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-zinc-800"
+        >
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[10px] uppercase tracking-wider font-semibold text-zinc-400 mr-1">
+              Sections:
+            </span>
+            @for (sec of sessionSections(); track sec.id) {
+              @let isSecActive = activeSectionId() === sec.id;
+              <button
+                type="button"
+                [attr.data-testid]="'loop-studio-section-tab-' + sec.id"
+                (click)="onSelectSectionTab(sec.id)"
+                class="rounded-md border px-2.5 py-1 text-xs font-semibold cursor-pointer flex items-center gap-1.5 transition-colors"
+                [class]="isSecActive
+                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100 ring-1 ring-emerald-400/40'
+                  : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'"
+              >
+                <span
+                  class="h-2 w-2 rounded-full"
+                  [class]="sec.color === 'cyan'
+                    ? 'bg-cyan-400'
+                    : sec.color === 'emerald'
+                      ? 'bg-emerald-400'
+                      : sec.color === 'amber'
+                        ? 'bg-amber-400'
+                        : sec.color === 'rose'
+                          ? 'bg-rose-400'
+                          : 'bg-violet-400'"
+                ></span>
+                <span>{{ sec.name }}</span>
+                <span class="font-mono text-[10px] opacity-75">{{ sectionHitCount(sec) }}</span>
+              </button>
+            }
+            @if (sessionSections().length < 9) {
+              <button
+                type="button"
+                data-testid="loop-studio-add-section-btn"
+                (click)="onAddSessionSection()"
+                class="rounded-md border border-dashed border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-300 hover:border-violet-400 hover:text-violet-200 cursor-pointer"
+              >
+                + Section
+              </button>
+            }
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5 text-xs">
+            <button
+              type="button"
+              data-testid="loop-auto-build-sections-btn"
+              (click)="onAutoBuildSections()"
+              class="rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/20 cursor-pointer"
+              title="Automatically generate Quiet, Build, and Full variations from this section's groove"
+            >
+              Auto-Build Sections
+            </button>
+            @if (activeSection(); as curSec) {
+              <select
+                aria-label="Copy Another Section Pattern"
+                data-testid="loop-studio-copy-section-select"
+                class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-200"
+                [ngModel]="''"
+                (ngModelChange)="onCopySectionIntoActive($event)"
+              >
+                <option value="">Copy from...</option>
+                @for (src of sessionSections(); track src.id) {
+                  @if (src.id !== curSec.id) {
+                    <option [value]="src.id">{{ src.name }} → {{ curSec.name }}</option>
+                  }
+                }
+              </select>
+              @if (lastClearedSection()?.sectionId === curSec.id && draft().hits.length === 0) {
                 <button
                   type="button"
-                  [attr.data-testid]="'loop-inst-wav-clear-' + meta.instrument"
-                  (click)="onClearInstrumentSample(meta.instrument)"
-                  class="h-6 px-1.5 rounded border border-cyan-500/50 bg-cyan-500/15 text-[9px] font-mono text-cyan-200 hover:border-rose-400 hover:text-rose-200 cursor-pointer shrink-0 max-w-[54px] truncate"
-                  [title]="'Custom WAV: ' + sampleFileBasename(ch.sample_path) + ' (click to clear)'"
+                  data-testid="loop-undo-clear-section-btn"
+                  (click)="onUndoClearSection()"
+                  class="rounded border border-amber-500/50 bg-amber-500/15 px-2 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+                  title="Restore the hits that were just cleared from this section"
                 >
-                  WAV×
+                  Undo Clear
                 </button>
               } @else {
                 <button
                   type="button"
-                  [attr.data-testid]="'loop-inst-wav-' + meta.instrument"
-                  (click)="onPickInstrumentSample(meta.instrument)"
-                  class="h-6 px-1.5 rounded border border-zinc-800 bg-zinc-900 text-[9px] font-mono text-zinc-400 hover:border-cyan-400 hover:text-cyan-200 cursor-pointer shrink-0"
-                  title="Load a custom WAV/FLAC/MP3 sample onto {{ meta.label }}"
+                  data-testid="loop-clear-section-btn"
+                  [disabled]="draft().hits.length === 0"
+                  (click)="onClearActiveSection()"
+                  class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-300 hover:text-rose-300 hover:border-rose-500/40 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  [title]="'Clear all hits in ' + curSec.name + ' across all bars'"
                 >
-                  WAV
+                  Clear Section
                 </button>
               }
-
-              <button
-                type="button"
-                (click)="onToggleMute(meta.instrument)"
-                class="h-6 px-1.5 rounded border text-[10px] font-bold cursor-pointer shrink-0"
-                [class]="!ch.enabled
-                  ? 'border-red-500 bg-red-500/20 text-red-200'
-                  : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'"
-                title="Mute {{ meta.label }}"
-              >
-                M
-              </button>
-              <button
-                type="button"
-                (click)="onToggleSolo(meta.instrument)"
-                class="h-6 px-1.5 rounded border text-[10px] font-bold cursor-pointer shrink-0"
-                [class]="isSoloed(meta.instrument)
-                  ? 'border-amber-400 bg-amber-500/25 text-amber-200'
-                  : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'"
-                title="Solo {{ meta.label }}"
-              >
-                S
-              </button>
-              @if (rackInstrumentMetas().length > 1) {
+              <label class="inline-flex items-center gap-1 text-[11px] text-zinc-400">
+                <input
+                  type="number"
+                  min="35"
+                  max="125"
+                  step="5"
+                  aria-label="Section energy level percent"
+                  class="w-12 rounded border border-zinc-700 bg-zinc-950 px-1 py-1 font-mono text-zinc-100 text-right"
+                  [ngModel]="(curSec.gain_scale * 100) | number: '1.0-0'"
+                  (ngModelChange)="onUpdateActiveSectionGainScale($event)"
+                />
+                <span>%</span>
+              </label>
+              @if (sessionSections().length > 1) {
                 <button
                   type="button"
-                  (click)="onRemoveInstrumentFromRack(meta.instrument)"
-                  class="h-6 px-1 rounded text-[11px] text-zinc-500 hover:text-rose-300 cursor-pointer shrink-0"
-                  title="Remove {{ meta.label }} from rack"
+                  (click)="onRemoveSessionSection(curSec.id)"
+                  class="rounded border border-zinc-800 px-1.5 py-1 text-[11px] text-rose-300 hover:border-rose-500/40 cursor-pointer"
+                  title="Remove active section"
                 >
                   ×
                 </button>
               }
-            </div>
+            }
+          </div>
+        </div>
 
-            <!-- Step Pads -->
-            <div
-              class="grid gap-1"
-              [style.grid-template-columns]="'repeat(' + visibleStepColumns().length + ', minmax(20px, 1fr))'"
-            >
-              @for (col of visibleStepColumns(); track col.globalStep) {
-                @let hit = getHit(meta.instrument, col.globalStep);
+        <!-- Bar Tabs + Hit Brush + Quick Tools + Add Instrument -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-zinc-800/80 text-xs">
+          <div class="flex flex-wrap items-center gap-1.5">
+            @for (barIdx of barIndices(); track barIdx) {
+              <button
+                type="button"
+                [attr.data-testid]="'loop-bar-tab-' + barIdx"
+                (click)="barScope.set($any(barIdx))"
+                class="rounded-md border px-2.5 py-1 text-[11px] font-semibold cursor-pointer flex items-center gap-1.5"
+                [class]="barScope() === barIdx
+                  ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                  : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'"
+              >
+                <span>Bar {{ barIdx + 1 }}</span>
+                @if (playingBarIndex() === barIdx) {
+                  <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-ping"></span>
+                }
+              </button>
+            }
+            @if (draft().bars_in_cycle > 1) {
+              <button
+                type="button"
+                data-testid="loop-bar-tab-all"
+                (click)="barScope.set('all')"
+                class="rounded-md border px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                [class]="barScope() === 'all'
+                  ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                  : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200'"
+              >
+                All {{ draft().bars_in_cycle }}B
+              </button>
+              <select
+                aria-label="Copy Another Bar Pattern"
+                data-testid="loop-studio-copy-bar-select"
+                class="rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-200"
+                [ngModel]="''"
+                (ngModelChange)="onCopyBarAction($event)"
+              >
+                <option value="">Copy from...</option>
+                @if (barScope() !== 'all') {
+                  @for (srcBar of barIndices(); track srcBar) {
+                    @if (srcBar !== activeFocusedBar()) {
+                      <option [value]="'bar:' + srcBar">
+                        Bar {{ srcBar + 1 }} → Bar {{ activeFocusedBar() + 1 }}
+                      </option>
+                    }
+                  }
+                  <option [value]="'all:' + activeFocusedBar()">
+                    Bar {{ activeFocusedBar() + 1 }} → All Bars
+                  </option>
+                } @else {
+                  @for (srcBar of barIndices(); track srcBar) {
+                    <option [value]="'all:' + srcBar">
+                      Bar {{ srcBar + 1 }} → All Bars
+                    </option>
+                  }
+                }
+              </select>
+            }
+            @if (lastClearedBar()?.sectionId === activeSectionId() && lastClearedBar()?.barScope === barScope() && focusedBarHitCount() === 0) {
+              <button
+                type="button"
+                data-testid="loop-undo-clear-bar-btn"
+                (click)="onUndoClearBar()"
+                class="rounded-md border border-amber-500/50 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+                title="Restore the hits that were just cleared"
+              >
+                Undo Clear
+              </button>
+            } @else {
+              <button
+                type="button"
+                data-testid="loop-clear-bar-btn"
+                [disabled]="focusedBarHitCount() === 0"
+                (click)="onClearFocusedBar()"
+                class="rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[11px] text-zinc-300 hover:text-rose-300 hover:border-rose-500/40 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                [title]="barScope() === 'all' ? 'Clear all hits across every bar in this section' : 'Clear all hits in Bar ' + (activeFocusedBar() + 1)"
+              >
+                {{ barScope() === 'all' ? 'Clear All Bars' : 'Clear Bar ' + (activeFocusedBar() + 1) }}
+              </button>
+            }
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="flex items-center gap-1 text-[11px]">
+              <span class="text-zinc-500">Hit:</span>
+              @for (v of ['Standard', 'Accent', 'Soft', 'Special']; track v) {
                 <button
                   type="button"
-                  [attr.data-testid]="'loop-pad-' + meta.instrument + '-' + col.globalStep"
-                  (click)="onToggleStep(meta.instrument, col.globalStep)"
-                  class="h-7 rounded transition-colors text-[9px] font-bold cursor-pointer flex items-center justify-center"
-                  [class]="stepPadClasses(hit, snap().percussion_current_step === col.globalStep, col.beatStart, col.majorBeatStart)"
-                  [title]="meta.label + ' • Bar ' + (col.bar + 1) + ' Step ' + (col.localStep + 1) + (hit ? ' (' + hit.variant + ', ' + hit.min_intensity + ')' : '')"
+                  (click)="paintVariant.set($any(v))"
+                  class="rounded border px-2 py-0.5 text-[10px] cursor-pointer"
+                  [class]="paintVariant() === v
+                    ? 'border-amber-400 bg-amber-500/20 text-amber-200 font-semibold'
+                    : 'border-zinc-800 bg-zinc-950 text-zinc-400'"
                 >
-                  @if (hit) {
-                    {{ hit.variant === 'Accent' ? 'A' : hit.variant === 'Special' ? '✦' : hit.variant === 'Soft' ? '·' : '•' }}
-                  }
+                  {{ v === 'Standard' ? 'Normal' : v }}
                 </button>
+              }
+            </div>
+
+            <button
+              type="button"
+              data-testid="loop-quick-tools-toggle"
+              (click)="quickToolsOpen.set(!quickToolsOpen())"
+              class="rounded border px-2 py-1 text-[11px] cursor-pointer"
+              [class]="quickToolsOpen()
+                ? 'border-violet-400 bg-violet-500/20 text-violet-200'
+                : 'border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-zinc-500'"
+            >
+              Quick Tools {{ quickToolsOpen() ? '▴' : '▾' }}
+            </button>
+
+            <button
+              type="button"
+              data-testid="loop-open-palette-btn"
+              (click)="paletteDrawerOpen.set(!paletteDrawerOpen())"
+              class="rounded border px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+              [class]="paletteDrawerOpen()
+                ? 'border-cyan-400 bg-cyan-500/20 text-cyan-100'
+                : 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'"
+            >
+              {{ paletteDrawerOpen() ? 'Close Palette' : '+ Add Instrument' }}
+            </button>
+          </div>
+        </div>
+
+        <!-- Collapsible Quick Tools Bar -->
+        @if (quickToolsOpen()) {
+          <div class="rounded-lg border border-zinc-800 bg-zinc-950/80 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-zinc-500 uppercase text-[10px]">Bar {{ activeFocusedBar() + 1 }} Layers:</span>
+              <button
+                type="button"
+                (click)="onQuickBarLayer('four-on-floor')"
+                class="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-zinc-200 hover:border-emerald-400 cursor-pointer"
+              >
+                + 4-on-Floor Kick
+              </button>
+              <button
+                type="button"
+                (click)="onQuickBarLayer('backbeat-claps')"
+                class="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-zinc-200 hover:border-emerald-400 cursor-pointer"
+              >
+                + 2 &amp; 4 Claps
+              </button>
+              <button
+                type="button"
+                (click)="onQuickBarLayer('16th-shaker')"
+                class="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-zinc-200 hover:border-emerald-400 cursor-pointer"
+              >
+                + Groove Shaker
+              </button>
+              <button
+                type="button"
+                (click)="onQuickBarLayer('offbeat-tambourine')"
+                class="rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-zinc-200 hover:border-emerald-400 cursor-pointer"
+              >
+                + Offbeat Tamb
+              </button>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="loop-turnaround-fill-btn"
+                (click)="onAddTurnaroundFill()"
+                class="rounded border border-violet-500/40 bg-violet-500/15 px-2 py-0.5 font-semibold text-violet-200 hover:bg-violet-500/25 cursor-pointer"
+              >
+                + Turnaround Fill
+              </button>
+            </div>
+          </div>
+        }
+
+        <!-- Extensible 20-Instrument Palette Drawer -->
+        @if (paletteDrawerOpen()) {
+          <div
+            data-testid="loop-instrument-palette-drawer"
+            class="rounded-lg border border-cyan-500/40 bg-zinc-950/95 p-3 space-y-3 text-xs"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  (click)="paletteCategoryFilter.set('All')"
+                  class="rounded border px-2 py-1 text-[11px] font-semibold cursor-pointer"
+                  [class]="paletteCategoryFilter() === 'All'
+                    ? 'border-cyan-400 bg-cyan-500/20 text-cyan-100'
+                    : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'"
+                >
+                  All ({{ instrumentMeta.length }})
+                </button>
+                @for (cat of instrumentCategories; track cat.id) {
+                  <button
+                    type="button"
+                    (click)="paletteCategoryFilter.set(cat.id)"
+                    class="rounded border px-2 py-1 text-[11px] font-semibold cursor-pointer"
+                    [class]="paletteCategoryFilter() === cat.id
+                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
+                      : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'"
+                  >
+                    {{ cat.label }}
+                  </button>
+                }
+              </div>
+              <div class="flex items-center gap-2">
+                @if (paletteCategoryFilter() !== 'All') {
+                  <button
+                    type="button"
+                    (click)="onAddCategoryToRack($any(paletteCategoryFilter()))"
+                    class="rounded border border-emerald-500/50 bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
+                  >
+                    + Add Whole Group
+                  </button>
+                }
+                <input
+                  type="text"
+                  data-testid="loop-palette-search"
+                  placeholder="Search Gangan, Djembe, Sekere..."
+                  class="w-48 rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-100"
+                  [ngModel]="paletteSearch()"
+                  (ngModelChange)="paletteSearch.set($event)"
+                />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+              @for (item of filteredPaletteMetas(); track item.instrument) {
+                @let alreadyIn = isInRack(item.instrument);
+                <div
+                  class="rounded-md border p-2 flex flex-col justify-between gap-1.5"
+                  [class]="alreadyIn
+                    ? 'border-emerald-500/40 bg-emerald-950/20'
+                    : 'border-zinc-800 bg-zinc-900/70 hover:border-zinc-600'"
+                >
+                  <div class="flex items-start justify-between gap-1.5">
+                    <div class="min-w-0">
+                      <div class="font-semibold text-zinc-100 truncate">{{ item.label }}</div>
+                      <div class="text-[10px] text-zinc-400 leading-snug">{{ item.description }}</div>
+                    </div>
+                    <button
+                      type="button"
+                      (click)="onAuditionInstrument(item.instrument)"
+                      class="h-6 w-6 rounded border border-zinc-700 bg-zinc-950 text-[10px] text-emerald-300 hover:border-emerald-400 cursor-pointer shrink-0"
+                      title="Preview {{ item.label }}"
+                    >
+                      ▶
+                    </button>
+                  </div>
+                  <div class="flex justify-end">
+                    @if (alreadyIn) {
+                      <button
+                        type="button"
+                        [attr.data-testid]="'palette-toggle-' + item.instrument"
+                        (click)="onRemoveInstrumentFromRack(item.instrument)"
+                        class="rounded border border-emerald-500/50 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:border-rose-400 hover:text-rose-200 cursor-pointer"
+                      >
+                        ✓ In Rack
+                      </button>
+                    } @else {
+                      <button
+                        type="button"
+                        [attr.data-testid]="'palette-add-' + item.instrument"
+                        (click)="onAddInstrumentToRack(item.instrument)"
+                        class="rounded border border-cyan-500/50 bg-cyan-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-cyan-100 hover:bg-cyan-500/25 cursor-pointer"
+                      >
+                        + Add to Loop
+                      </button>
+                    }
+                  </div>
+                </div>
               }
             </div>
           </div>
         }
 
-        <!-- Inline Add Instrument to Active Rack Row -->
-        @if (availableInstrumentsByCategory().length > 0) {
-          <div
-            data-testid="active-rack-add-bar"
-            class="flex flex-wrap items-center justify-between gap-2 rounded border border-dashed border-zinc-800 bg-zinc-950/50 px-2.5 py-1.5 text-xs mt-1.5"
-          >
-            <div class="flex flex-wrap items-center gap-2">
-              <label for="active-rack-add-select" class="text-[11px] font-medium text-zinc-400">
-                Add to Active Rack:
-              </label>
-              <select
-                id="active-rack-add-select"
-                data-testid="active-rack-add-select"
-                class="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100 min-w-[230px]"
-                [ngModel]="rackAddInstrumentSelection()"
-                (ngModelChange)="onAddSelectedRackInstrument($event)"
+        <!-- Step Sequencer Grid -->
+        <div class="overflow-x-auto pb-1">
+          <div class="min-w-[780px] space-y-1">
+            <!-- Beat Header Row -->
+            <div class="grid grid-cols-[240px_1fr] items-center gap-2 text-[10px] text-zinc-500 pb-1">
+              <div class="flex items-center justify-between gap-2 pr-1">
+                <span class="uppercase tracking-wider">
+                  {{ rackInstrumentMetas().length }} Tracks • {{ totalHitsCount() }} hits
+                </span>
+                <button
+                  type="button"
+                  (click)="onResetMix()"
+                  class="text-[10px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                >
+                  Reset Mix
+                </button>
+              </div>
+              <div
+                class="grid gap-1"
+                [style.grid-template-columns]="'repeat(' + visibleStepColumns().length + ', minmax(22px, 1fr))'"
               >
-                <option value="">Choose instrument ({{ instrumentMeta.length - rackInstrumentMetas().length }} available)...</option>
-                @for (group of availableInstrumentsByCategory(); track group.id) {
-                  <optgroup [label]="group.label" class="bg-zinc-950 text-zinc-400">
-                    @for (opt of group.items; track opt.instrument) {
-                      <option [value]="opt.instrument" class="bg-zinc-950 text-zinc-100">
-                        {{ opt.label }}
-                      </option>
+                @for (col of visibleStepColumns(); track col.globalStep) {
+                  <div
+                    class="text-center font-mono leading-tight"
+                    [attr.data-testid]="col.beatStart ? 'loop-beat-header-' + col.globalStep : null"
+                    [class]="snap().percussion_current_step === col.globalStep
+                      ? 'text-emerald-300 font-bold'
+                      : col.barStart
+                        ? 'text-amber-300 font-semibold'
+                        : col.majorBeatStart
+                          ? 'text-zinc-200 font-semibold'
+                          : col.beatStart
+                            ? 'text-zinc-400 font-medium'
+                            : 'text-zinc-600'"
+                  >
+                    @if (col.barStart && barScope() === 'all') {
+                      B{{ col.bar + 1 }}
+                    } @else if (col.beatStart) {
+                      {{ col.beatNumber }}
+                    } @else {
+                      ·
                     }
-                  </optgroup>
+                  </div>
                 }
-              </select>
+              </div>
             </div>
-            <button
-              type="button"
-              data-testid="active-rack-browse-palette-btn"
-              (click)="paletteDrawerOpen.set(!paletteDrawerOpen())"
-              class="rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/20 cursor-pointer"
-            >
-              {{ paletteDrawerOpen() ? 'Close 20-Instrument Palette' : 'Browse All ' + instrumentMeta.length + ' Instruments' }}
-            </button>
+
+            <!-- Cleaner Track Rows -->
+            @for (meta of rackInstrumentMetas(); track meta.instrument) {
+              @let ch = getChannelConfig(meta.instrument);
+              @let rowExpanded = expandedTrackInstrument() === meta.instrument;
+              <div
+                [attr.data-testid]="'loop-rack-row-' + meta.instrument"
+                class="rounded bg-zinc-950/60 border border-zinc-800/70"
+              >
+                <div class="grid grid-cols-[240px_1fr] items-center gap-2 px-2 py-1">
+                  <div class="flex items-center gap-1 pr-1 min-w-0">
+                    <button
+                      type="button"
+                      (click)="onAuditionInstrument(meta.instrument)"
+                      class="h-6 w-6 rounded border border-zinc-700 bg-zinc-900 text-[10px] text-emerald-300 hover:border-emerald-400 cursor-pointer shrink-0"
+                      title="Audition {{ meta.label }}"
+                    >
+                      ▶
+                    </button>
+                    <div class="min-w-0 flex-1 space-y-0.5">
+                      <select
+                        [attr.data-testid]="'loop-rack-swap-' + meta.instrument"
+                        [attr.aria-label]="'Instrument for ' + meta.label + ' row'"
+                        [title]="meta.label + ' (change to swap)'"
+                        class="w-full truncate rounded border border-transparent hover:border-zinc-700 bg-transparent focus:bg-zinc-900 px-0.5 py-0 text-[11px] font-medium cursor-pointer focus:outline-none"
+                        [class]="ch.enabled ? 'text-zinc-200' : 'text-zinc-500 line-through'"
+                        [ngModel]="meta.instrument"
+                        (ngModelChange)="onSwapRackInstrument(meta.instrument, $event)"
+                      >
+                        @for (group of allInstrumentsByCategory; track group.id) {
+                          <optgroup [label]="group.label" class="bg-zinc-950 text-zinc-400">
+                            @for (opt of group.items; track opt.instrument) {
+                              <option
+                                [value]="opt.instrument"
+                                [disabled]="opt.instrument !== meta.instrument && isInRack(opt.instrument)"
+                                class="bg-zinc-950 text-zinc-100"
+                              >
+                                {{ opt.shortLabel }}
+                              </option>
+                            }
+                          </optgroup>
+                        }
+                      </select>
+                      <hlm-slider
+                        [min]="0"
+                        [max]="1.5"
+                        [step]="0.01"
+                        [value]="[ch.gain]"
+                        (valueChange)="onChannelGainSlider(meta.instrument, $event)"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      (click)="onToggleMute(meta.instrument)"
+                      class="h-6 w-6 rounded border text-[10px] font-bold cursor-pointer shrink-0"
+                      [class]="!ch.enabled
+                        ? 'border-red-500 bg-red-500/20 text-red-200'
+                        : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'"
+                      title="Mute {{ meta.label }}"
+                    >
+                      M
+                    </button>
+                    <button
+                      type="button"
+                      (click)="onToggleSolo(meta.instrument)"
+                      class="h-6 w-6 rounded border text-[10px] font-bold cursor-pointer shrink-0"
+                      [class]="isSoloed(meta.instrument)
+                        ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                        : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'"
+                      title="Solo {{ meta.label }}"
+                    >
+                      S
+                    </button>
+                    <button
+                      type="button"
+                      [attr.data-testid]="'loop-rack-more-' + meta.instrument"
+                      (click)="toggleTrackSettings(meta.instrument)"
+                      class="h-6 px-1.5 rounded border text-[9px] font-semibold cursor-pointer shrink-0 whitespace-nowrap"
+                      [class]="rowExpanded || isChannelSoundCustomized(meta.instrument)
+                        ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                        : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'"
+                      title="Edit instrument sound, WAV sample, tone, decay, punch, drive & save for reuse"
+                    >
+                      {{ ch.sound_preset_name ? '★' : 'Sound' }}
+                    </button>
+                  </div>
+
+                  <!-- Step Pads -->
+                  <div
+                    class="grid gap-1"
+                    [style.grid-template-columns]="'repeat(' + visibleStepColumns().length + ', minmax(22px, 1fr))'"
+                  >
+                    @for (col of visibleStepColumns(); track col.globalStep) {
+                      @let hit = getHit(meta.instrument, col.globalStep);
+                      <button
+                        type="button"
+                        [attr.data-testid]="'loop-pad-' + meta.instrument + '-' + col.globalStep"
+                        (click)="onToggleStep(meta.instrument, col.globalStep)"
+                        class="h-7 rounded transition-colors text-[9px] font-bold cursor-pointer flex items-center justify-center"
+                        [class]="stepPadClasses(hit, snap().percussion_current_step === col.globalStep, col.beatStart, col.majorBeatStart)"
+                        [title]="meta.label + ' • Bar ' + (col.bar + 1) + ' Step ' + (col.localStep + 1) + (hit ? ' (' + hit.variant + ')' : '')"
+                      >
+                        @if (hit) {
+                          {{ hit.variant === 'Accent' ? 'A' : hit.variant === 'Special' ? '✦' : hit.variant === 'Soft' ? '·' : '•' }}
+                        }
+                      </button>
+                    }
+                  </div>
+                </div>
+
+                <!-- Per-Row Inline Instrument Sound Editor -->
+                @if (rowExpanded) {
+                  @let shaper = getChannelShaper(meta.instrument);
+                  @let savedForInst = savedSoundsForInstrument(meta.instrument);
+                  @let soundDirty = isInstrumentSoundDirty(meta.instrument);
+                  <div
+                    [attr.data-testid]="'loop-rack-settings-' + meta.instrument"
+                    class="border-t border-cyan-500/30 bg-zinc-900/90 px-3 py-3 space-y-3 text-[11px]"
+                  >
+                    <!-- Header + Source Badge + Instant Variant Test Pads -->
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-xs font-semibold text-zinc-100">{{ meta.label }} Sound Editor</span>
+                        <span
+                          class="rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                          [class]="ch.sound_preset_name
+                            ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                            : ch.sample_path
+                              ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200'
+                              : 'border-zinc-700 bg-zinc-950 text-zinc-400'"
+                        >
+                          {{ ch.sound_preset_name ? '★ ' + ch.sound_preset_name : ch.sample_path ? 'Custom WAV' : 'Built-In DSP' }}
+                        </span>
+                        @if (soundDirty) {
+                          <span
+                            [attr.data-testid]="'inst-sound-unsaved-' + meta.instrument"
+                            class="rounded border border-amber-500/60 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200"
+                          >
+                            Unsaved changes
+                          </span>
+                        }
+                      </div>
+
+                      <div class="flex flex-wrap items-center gap-1">
+                        <span class="text-[10px] text-zinc-500 mr-1">Test:</span>
+                        @for (v of ['Standard', 'Accent', 'Soft', 'Special']; track v) {
+                          <button
+                            type="button"
+                            (click)="onAuditionInstrumentVariant(meta.instrument, $any(v))"
+                            class="rounded border border-zinc-700 bg-zinc-950 px-2 py-0.5 text-[10px] text-emerald-300 hover:border-emerald-400 cursor-pointer"
+                          >
+                            ▶ {{ v === 'Standard' ? 'Normal' : v }}
+                          </button>
+                        }
+                      </div>
+                    </div>
+
+                    <!-- Source Selection: Saved Custom Sounds + Custom WAV Loader -->
+                    <div class="flex flex-wrap items-center gap-2">
+                      <label class="inline-flex items-center gap-1.5 text-zinc-400">
+                        <span>Preset:</span>
+                        <select
+                          [attr.data-testid]="'inst-sound-preset-select-' + meta.instrument"
+                          class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-100 min-w-[180px]"
+                          [ngModel]="ch.sound_preset_id ?? ''"
+                          (ngModelChange)="onSelectInstrumentSoundPreset(meta.instrument, $event)"
+                        >
+                          <option value="">Built-In Factory DSP</option>
+                          @for (snd of savedForInst; track snd.id) {
+                            <option [value]="snd.id">
+                              ★ {{ snd.name }}{{ snd.is_default_for_instrument ? ' (Default)' : '' }}
+                            </option>
+                          }
+                        </select>
+                      </label>
+
+                      @if (ch.sample_path) {
+                        <button
+                          type="button"
+                          [attr.data-testid]="'loop-inst-wav-clear-' + meta.instrument"
+                          (click)="onClearInstrumentSample(meta.instrument)"
+                          class="rounded border border-cyan-500/50 bg-cyan-500/15 px-2.5 py-1 text-[10px] font-medium text-cyan-200 hover:border-rose-400 cursor-pointer"
+                        >
+                          WAV: {{ sampleFileBasename(ch.sample_path) }} ×
+                        </button>
+                      } @else {
+                        <button
+                          type="button"
+                          [attr.data-testid]="'loop-inst-wav-' + meta.instrument"
+                          (click)="onPickInstrumentSample(meta.instrument)"
+                          class="rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-[10px] font-medium text-zinc-200 hover:border-cyan-400 cursor-pointer"
+                        >
+                          Load WAV / MP3...
+                        </button>
+                      }
+
+                      @if (meta.instrument === 'SteelDrum') {
+                        <button
+                          type="button"
+                          [attr.data-testid]="'loop-key-follow-' + meta.instrument"
+                          (click)="onToggleInstrumentKeyFollow(meta.instrument)"
+                          class="rounded border px-2 py-1 text-[10px] font-semibold cursor-pointer"
+                          [class]="ch.follow_song_key
+                            ? 'border-violet-400 bg-violet-500/20 text-violet-200'
+                            : 'border-zinc-700 bg-zinc-950 text-zinc-400'"
+                        >
+                          {{ ch.follow_song_key ? 'Follow Key: ' + snap().current_key : 'Follow Key: Off' }}
+                        </button>
+                      }
+                    </div>
+
+                    <!-- Sculpting Sliders Grid -->
+                    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 rounded-lg border border-zinc-800 bg-zinc-950/70 p-2.5">
+                      <div class="space-y-1">
+                        <div class="flex items-center justify-between text-[10px] text-zinc-400">
+                          <span>Tune</span>
+                          <span class="font-mono text-amber-300">
+                            {{ (ch.tune_semitones ?? 0) > 0 ? '+' : '' }}{{ ch.tune_semitones ?? 0 }}st
+                          </span>
+                        </div>
+                        <hlm-slider
+                          [min]="-12"
+                          [max]="12"
+                          [step]="1"
+                          [value]="[ch.tune_semitones ?? 0]"
+                          (valueChange)="onUpdateInstrumentTuneSlider(meta.instrument, $event)"
+                        />
+                        <div class="flex justify-center gap-1 pt-0.5">
+                          <button type="button" (click)="onAdjustInstrumentTune(meta.instrument, -1)" class="rounded border border-zinc-700 bg-zinc-900 px-1.5 text-[9px] text-zinc-300 cursor-pointer">−1</button>
+                          <button type="button" (click)="onAdjustInstrumentTune(meta.instrument, 1)" class="rounded border border-zinc-700 bg-zinc-900 px-1.5 text-[9px] text-zinc-300 cursor-pointer">+1</button>
+                        </div>
+                      </div>
+
+                      <div class="space-y-1">
+                        <div class="flex items-center justify-between text-[10px] text-zinc-400">
+                          <span>Tone</span>
+                          <span class="font-mono text-zinc-200">{{ shaper.tone * 100 | number: '1.0-0' }}%</span>
+                        </div>
+                        <hlm-slider
+                          [min]="-1"
+                          [max]="1"
+                          [step]="0.05"
+                          [value]="[shaper.tone]"
+                          (valueChange)="onUpdateInstrumentShaper(meta.instrument, { tone: $event[0] })"
+                        />
+                        <div class="flex justify-between text-[9px] text-zinc-500"><span>Warm</span><span>Bright</span></div>
+                      </div>
+
+                      <div class="space-y-1">
+                        <div class="flex items-center justify-between text-[10px] text-zinc-400">
+                          <span>Decay</span>
+                          <span class="font-mono text-zinc-200">{{ shaper.decay * 100 | number: '1.0-0' }}%</span>
+                        </div>
+                        <hlm-slider
+                          [min]="0.2"
+                          [max]="1.8"
+                          [step]="0.05"
+                          [value]="[shaper.decay]"
+                          (valueChange)="onUpdateInstrumentShaper(meta.instrument, { decay: $event[0] })"
+                        />
+                        <div class="flex justify-between text-[9px] text-zinc-500"><span>Tight</span><span>Long</span></div>
+                      </div>
+
+                      <div class="space-y-1">
+                        <div class="flex items-center justify-between text-[10px] text-zinc-400">
+                          <span>Punch</span>
+                          <span class="font-mono text-zinc-200">{{ shaper.punch * 100 | number: '1.0-0' }}%</span>
+                        </div>
+                        <hlm-slider
+                          [min]="0"
+                          [max]="1"
+                          [step]="0.05"
+                          [value]="[shaper.punch]"
+                          (valueChange)="onUpdateInstrumentShaper(meta.instrument, { punch: $event[0] })"
+                        />
+                        <div class="flex justify-between text-[9px] text-zinc-500"><span>Soft</span><span>Snap</span></div>
+                      </div>
+
+                      <div class="space-y-1">
+                        <div class="flex items-center justify-between text-[10px] text-zinc-400">
+                          <span>Drive</span>
+                          <span class="font-mono text-zinc-200">{{ shaper.drive * 100 | number: '1.0-0' }}%</span>
+                        </div>
+                        <hlm-slider
+                          [min]="0"
+                          [max]="1"
+                          [step]="0.05"
+                          [value]="[shaper.drive]"
+                          (valueChange)="onUpdateInstrumentShaper(meta.instrument, { drive: $event[0] })"
+                        />
+                        <div class="flex justify-between text-[9px] text-zinc-500"><span>Clean</span><span>Warm</span></div>
+                      </div>
+
+                      <div class="space-y-1">
+                        <div class="flex items-center justify-between text-[10px] text-zinc-400">
+                          <span>Pan</span>
+                          <span class="font-mono text-zinc-200">{{ ch.pan === 0 ? 'C' : (ch.pan < 0 ? 'L' + (-ch.pan * 100 | number: '1.0-0') : 'R' + (ch.pan * 100 | number: '1.0-0')) }}</span>
+                        </div>
+                        <hlm-slider
+                          [min]="-1"
+                          [max]="1"
+                          [step]="0.05"
+                          [value]="[ch.pan]"
+                          (valueChange)="onUpdateInstrumentPan(meta.instrument, $event)"
+                        />
+                        <div class="flex justify-between text-[9px] text-zinc-500"><span>L</span><span>R</span></div>
+                      </div>
+                    </div>
+
+                    @if (ch.sample_path) {
+                      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-zinc-800 bg-zinc-950/60 px-3 py-2">
+                        <div class="space-y-1">
+                          <div class="flex justify-between text-[10px] text-zinc-400">
+                            <span>Start Trim</span>
+                            <span class="font-mono">{{ shaper.trim_start * 100 | number: '1.0-0' }}%</span>
+                          </div>
+                          <hlm-slider
+                            [min]="0"
+                            [max]="0.5"
+                            [step]="0.01"
+                            [value]="[shaper.trim_start]"
+                            (valueChange)="onUpdateInstrumentShaper(meta.instrument, { trim_start: $event[0] })"
+                          />
+                        </div>
+                        <div class="space-y-1">
+                          <div class="flex justify-between text-[10px] text-zinc-400">
+                            <span>End Trim</span>
+                            <span class="font-mono">{{ shaper.trim_end * 100 | number: '1.0-0' }}%</span>
+                          </div>
+                          <hlm-slider
+                            [min]="0.1"
+                            [max]="1"
+                            [step]="0.01"
+                            [value]="[shaper.trim_end]"
+                            (valueChange)="onUpdateInstrumentShaper(meta.instrument, { trim_end: $event[0] })"
+                          />
+                        </div>
+                      </div>
+                    }
+
+                    <!-- Save & Reuse Footer -->
+                    <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          [attr.data-testid]="'inst-sound-name-input-' + meta.instrument"
+                          [attr.aria-label]="meta.label + ' Custom Sound Name'"
+                          placeholder="e.g. Authentic Yoruba Gangan"
+                          class="w-48 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-100"
+                          [ngModel]="instSoundName()"
+                          (ngModelChange)="instSoundName.set($event)"
+                        />
+                        <label class="inline-flex items-center gap-1.5 text-[10px] text-zinc-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            [attr.data-testid]="'inst-sound-default-checkbox-' + meta.instrument"
+                            class="rounded border-zinc-600 bg-zinc-950 accent-amber-500"
+                            [ngModel]="instSoundDefault()"
+                            (ngModelChange)="instSoundDefault.set($event)"
+                          />
+                          <span>Use as default for {{ meta.shortLabel }} in future loops</span>
+                        </label>
+                      </div>
+
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          [attr.data-testid]="'inst-sound-save-btn-' + meta.instrument"
+                          (click)="onSaveInstrumentSound(meta.instrument)"
+                          class="rounded px-2.5 py-1 text-[10px] font-semibold cursor-pointer"
+                          [class]="soundDirty
+                            ? 'bg-amber-500 hover:bg-amber-400 text-zinc-950 ring-1 ring-amber-300/60'
+                            : 'border border-zinc-700 bg-zinc-950 text-zinc-200 hover:bg-zinc-800'"
+                        >
+                          {{ soundDirty || !ch.sound_preset_id ? 'Save Changes' : 'Saved' }}
+                        </button>
+                        <button
+                          type="button"
+                          [attr.data-testid]="'inst-sound-save-as-btn-' + meta.instrument"
+                          (click)="onOpenInstSoundSaveAs(meta.instrument)"
+                          class="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[10px] text-zinc-200 hover:border-cyan-400 cursor-pointer"
+                        >
+                          Save As...
+                        </button>
+                        @if (ch.sound_preset_id) {
+                          @if (instSoundConfirmDelete()) {
+                            <button
+                              type="button"
+                              [attr.data-testid]="'inst-sound-confirm-delete-' + meta.instrument"
+                              (click)="onConfirmDeleteInstrumentSound(meta.instrument)"
+                              class="rounded bg-rose-600 hover:bg-rose-500 px-2 py-1 text-[10px] font-semibold text-white cursor-pointer"
+                            >
+                              Confirm Delete
+                            </button>
+                            <button
+                              type="button"
+                              (click)="instSoundConfirmDelete.set(false)"
+                              class="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] text-zinc-300 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          } @else {
+                            <button
+                              type="button"
+                              [attr.data-testid]="'inst-sound-delete-btn-' + meta.instrument"
+                              (click)="instSoundConfirmDelete.set(true)"
+                              class="rounded border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[10px] text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                          }
+                        }
+                        <button
+                          type="button"
+                          [attr.data-testid]="'inst-sound-reset-btn-' + meta.instrument"
+                          (click)="onResetInstrumentSound(meta.instrument)"
+                          class="rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-[10px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                        >
+                          Reset Factory
+                        </button>
+                        @if (rackInstrumentMetas().length > 1) {
+                          <button
+                            type="button"
+                            (click)="onRemoveInstrumentFromRack(meta.instrument)"
+                            class="rounded border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[10px] text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                          >
+                            Remove Track
+                          </button>
+                        }
+                      </div>
+                    </div>
+
+                    @if (instSoundSaveAsOpen()) {
+                      <div class="rounded border border-cyan-500/40 bg-cyan-950/20 px-2.5 py-2 flex flex-wrap items-center gap-2">
+                        <span class="text-[10px] font-semibold text-cyan-200">Duplicate sound as:</span>
+                        <input
+                          type="text"
+                          [attr.data-testid]="'inst-sound-save-as-input-' + meta.instrument"
+                          class="flex-1 min-w-[160px] rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-100"
+                          [ngModel]="instSoundSaveAsName()"
+                          (ngModelChange)="instSoundSaveAsName.set($event)"
+                        />
+                        <button
+                          type="button"
+                          [attr.data-testid]="'inst-sound-save-as-confirm-' + meta.instrument"
+                          (click)="onSaveInstrumentSound(meta.instrument, instSoundSaveAsName())"
+                          class="rounded bg-cyan-500 hover:bg-cyan-400 px-2.5 py-1 text-[10px] font-semibold text-zinc-950 cursor-pointer"
+                        >
+                          Save Copy
+                        </button>
+                        <button
+                          type="button"
+                          (click)="instSoundSaveAsOpen.set(false)"
+                          class="rounded border border-zinc-700 px-2 py-1 text-[10px] text-zinc-300 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    }
+
+                    @if (instSoundStatus(); as sndMsg) {
+                      <div class="text-[10px] text-emerald-300" role="status" aria-live="polite">{{ sndMsg }}</div>
+                    }
+                  </div>
+                }
+              </div>
+            }
+
+            <!-- Inline Add Instrument Bar -->
+            @if (availableInstrumentsByCategory().length > 0) {
+              <div
+                data-testid="active-rack-add-bar"
+                class="flex flex-wrap items-center justify-between gap-2 rounded border border-dashed border-zinc-800 bg-zinc-950/50 px-2.5 py-1.5 text-xs mt-1.5"
+              >
+                <div class="flex flex-wrap items-center gap-2">
+                  <label for="active-rack-add-select" class="text-[11px] text-zinc-400">
+                    Add Track:
+                  </label>
+                  <select
+                    id="active-rack-add-select"
+                    data-testid="active-rack-add-select"
+                    class="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100 min-w-[200px]"
+                    [ngModel]="rackAddInstrumentSelection()"
+                    (ngModelChange)="onAddSelectedRackInstrument($event)"
+                  >
+                    <option value="">Choose instrument ({{ instrumentMeta.length - rackInstrumentMetas().length }} left)...</option>
+                    @for (group of availableInstrumentsByCategory(); track group.id) {
+                      <optgroup [label]="group.label" class="bg-zinc-950 text-zinc-400">
+                        @for (opt of group.items; track opt.instrument) {
+                          <option [value]="opt.instrument" class="bg-zinc-950 text-zinc-100">
+                            {{ opt.label }}
+                          </option>
+                        }
+                      </optgroup>
+                    }
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  data-testid="active-rack-browse-palette-btn"
+                  (click)="paletteDrawerOpen.set(!paletteDrawerOpen())"
+                  class="rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/20 cursor-pointer"
+                >
+                  {{ paletteDrawerOpen() ? 'Close Palette' : 'Browse All ' + instrumentMeta.length + ' Instruments' }}
+                </button>
+              </div>
+            }
           </div>
-        }
-      </div>
+        </div>
+      </section>
     </div>
-  </section>
-
-  <!-- Export Multi-Stem Toggleable Song Bundle -->
-  <section hlmCard class="bg-zinc-900 border-zinc-800 p-4 space-y-2.5" data-testid="loop-studio-export">
-    <div class="flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h3 class="text-sm font-semibold text-zinc-100">Export Loop as Toggleable Multi-Stem Song Bundle</h3>
-        <p class="text-[11px] text-zinc-400">
-          Renders isolated WAV stems for every active instrument in your groove ready for Setlist Studio or any DAW.
-        </p>
-      </div>
-    </div>
-
-    <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-      <div class="sm:col-span-5 space-y-1">
-        <label class="text-[10px] uppercase tracking-wider text-zinc-400" for="loop-export-title">
-          Song Bundle Title
-        </label>
-        <input
-          id="loop-export-title"
-          type="text"
-          class="w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100"
-          [ngModel]="exportTitle()"
-          (ngModelChange)="exportTitle.set($event)"
-        />
-      </div>
-      <div class="sm:col-span-2 space-y-1">
-        <label class="text-[10px] uppercase tracking-wider text-zinc-400" for="loop-export-bars">
-          Arrangement Bars
-        </label>
-        <select
-          id="loop-export-bars"
-          class="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100"
-          [ngModel]="exportBars()"
-          (ngModelChange)="exportBars.set(+$event)"
-        >
-          <option [ngValue]="8">8 Bars</option>
-          <option [ngValue]="16">16 Bars</option>
-          <option [ngValue]="32">32 Bars</option>
-          <option [ngValue]="64">64 Bars</option>
-        </select>
-      </div>
-      <div class="sm:col-span-2 flex items-center gap-2 pb-1.5">
-        <hlm-switch
-          [checked]="exportDynamic()"
-          (checkedChange)="exportDynamic.set($event)"
-        />
-        <span class="text-xs text-zinc-300">Dynamic Sections</span>
-      </div>
-      <div class="sm:col-span-3">
-        <button
-          hlmBtn
-          type="button"
-          data-testid="loop-studio-export-btn"
-          [disabled]="exportBusy()"
-          (click)="onExportSongBundle()"
-          class="w-full bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold h-9 text-xs"
-        >
-          {{ exportBusy() ? 'Rendering Stems…' : 'Export Multi-Stem Bundle' }}
-        </button>
-      </div>
-    </div>
-
-    @if (exportStatus()) {
-      <div class="rounded border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
-        {{ exportStatus() }}
-      </div>
-    }
-  </section>
+  </div>
 </div>

@@ -11,6 +11,7 @@ import {
   Component,
   ElementRef,
   EventEmitter,
+  HostListener,
   Output,
   computed,
   inject,
@@ -66,7 +67,6 @@ import {
   resolveBatchGroovePatch,
   resolveBatchTargetSlots,
   resolveLoopSelectionValue,
-  serializeSetlistManifest,
   toggleMultiSelectSlot,
   type SetlistBucket,
   type SetlistStarterTemplate,
@@ -196,6 +196,8 @@ export class SetlistStudioComponent {
   readonly newSetlistStarter = signal<SetlistStarterTemplate>('sunday-service');
   readonly newSetlistSaveCurrent = signal<boolean>(true);
   readonly newSetlistBusy = signal<boolean>(false);
+  readonly saveAsOpen = signal<boolean>(false);
+  readonly saveAsName = signal<string>('');
   readonly activeTargetSectionId = signal<string | null>(null);
   readonly emptyDropBucket: SetlistBucket = { id: '__empty__', section: null, items: [] };
   readonly newStandaloneKind = signal<SetlistSlotKind>('PercussionGroove');
@@ -1587,10 +1589,19 @@ export class SetlistStudioComponent {
     return Boolean(this.libraryEntryForSlot(item)?.provenance?.needs_review);
   }
 
+  @HostListener('window:keydown', ['$event'])
+  protected onStudioKeydown(ev: KeyboardEvent): void {
+    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 's') {
+      ev.preventDefault();
+      void this.saveSetlistChanges();
+    }
+  }
+
   async loadManagedSetlist(summary: SetlistSummary): Promise<void> {
     const loaded = await this.stage.loadSetlistFromDisk(summary.path);
     if (loaded) {
       await this.stage.sendCommand({ type: 'LoadSetlist', payload: loaded });
+      this.stage.markSetlistSaved();
       this.stage.dismissExternalSyncNotice();
       this.showSavedSetlists.set(false);
     }
@@ -1602,14 +1613,35 @@ export class SetlistStudioComponent {
     const loaded = await this.stage.loadSetlistFromDisk(file);
     if (loaded) {
       await this.stage.sendCommand({ type: 'LoadSetlist', payload: loaded });
+      this.stage.markSetlistSaved();
     }
   }
 
-  async saveSetlistFile(): Promise<void> {
-    const manifest = serializeSetlistManifest(this.snap());
-    const path = await this.stage.pickSaveSetlistFile(`${manifest.id}.json`);
-    if (!path) return;
-    await this.stage.saveSetlistToDisk(path, manifest);
+  async saveSetlistChanges(): Promise<void> {
+    await this.stage.saveCurrentSetlistChanges();
+  }
+
+  openSaveAsDrawer(): void {
+    const next = !this.saveAsOpen();
+    this.saveAsOpen.set(next);
+    if (next) {
+      this.saveAsName.set(`${this.snap().setlist_name} Copy`);
+      this.newSetlistOpen.set(false);
+    }
+  }
+
+  async saveSetlistAsManaged(): Promise<void> {
+    const ok = await this.stage.saveCurrentSetlistAsManaged(this.saveAsName());
+    if (ok) {
+      this.saveAsOpen.set(false);
+    }
+  }
+
+  async saveSetlistAsFile(): Promise<void> {
+    const ok = await this.stage.saveCurrentSetlistAsFile(this.saveAsName());
+    if (ok) {
+      this.saveAsOpen.set(false);
+    }
   }
 }
 

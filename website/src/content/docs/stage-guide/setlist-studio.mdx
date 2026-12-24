@@ -22,7 +22,7 @@ Need to add a song to your Sunday set that is not in the Song Library and has no
 
 1. **Enter Song Details Without Stems**: Give the song a title, choose any **Key** (Major or Minor), **Tempo (BPM)**, and **Meter** (`4/4`, `3/4`, `2/4`, `6/8`, `12/8`, `9/8`, `5/4`, `7/8`, or `6/4`), and optionally toggle **Include Tonic Pad in song key**.
 2. **Select from Your Loop Library**: Pick any saved multi-section **Drum Loop Session**, saved **Custom Loop**, or **Built-In Groove Style** as the song's groove engine.
-3. **Or Create a Custom Loop Inline (Setlist Studio to Loop Studio Round-Trip)**: Click **`Add & Create New Loop`** (or **`Edit Loop`** on any Loop Song card) to jump straight into **Loop Studio** preloaded at that song's tempo and key. Paint your `Quiet`, `Groove`, `Build`, and `Full` sections, then click **`Save & Attach Loop`** to save it into your Loop Library and attach it straight back to that setlist song.
+3. **Or Create a Custom Loop Inline (Setlist Studio to Loop Studio Round-Trip)**: Click **`Add & Create New Loop`** (or **`Edit Loop`** on any song or Loop Song card) to jump straight into **Loop Studio** preloaded at that song's tempo and key. Paint your `Quiet`, `Groove`, `Build`, and `Full` sections, then click **`Save & Attach Loop`** to save it into your Loop Library and attach it straight back to that setlist song.
 4. **Inline Editing Anytime**: Rename the song, switch keys between Major and Minor (updating both the Tonic Pad and key-synced Steel Drums), adjust BPM or meter, or swap the attached loop right on the slot card.
 
 ## Non-Destructive Song Overrides
@@ -43,6 +43,10 @@ Configure how Psalm Stage behaves when one song finishes:
 | **Auto-Advance** | Automatically loads and begins the next song in the setlist. |
 | **Crossfade Transitions** | Blends out the outgoing song while bringing in the next song (or sustains your continuous Tonic Pad / Percussion groove across the gap). |
 
-## Saved Setlists & Offline Safety
+## Saved Setlists, Unsaved Changes & Offline Safety
 
-Setlists are stored locally in your configured Setlists folder (`~/Music/PsalmStage/Setlists` by default) so Sunday services run 100% offline with zero cloud dependency.
+Setlists are stored locally in your configured Setlists folder (`~/Music/PsalmStage/Setlists` by default) so Sunday services run 100% offline with zero cloud dependency:
+
+- **Unsaved Changes Indicator**: Any edit to songs, order, sections, keys, tempos, click modes, pad locks, or attached loops shows an **Unsaved changes** badge (plus an amber dot on the **Setlist Studio** tab) and highlights the **`Save Changes`** button.
+- **`Save Changes` (No Popup)**: Clicking **`Save Changes`** (or pressing `Cmd/Ctrl+S`) overwrites the active setlist file immediately with zero popup dialogs. Brand-new setlists save directly into your Managed Setlists folder.
+- **`Save As...`**: Use **`Save As...`** anytime you want to duplicate the current setlist under a new name in Managed Setlists or save a `.json` copy to a custom folder.

@@ -21,7 +21,10 @@ import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
 3. **Annotate Song Sections & Generate IEM Voice Cues**:
    - Rapidly place, drag, extend, rename, and delete sections (`Intro`, `Verse`, `Chorus`, `Bridge`, `Outro`) with bar-accurate or decimal-second timing.
    - Use the **IEM Section Cues** bar (`Generate IEM Cues`) to synthesize `section-cues.wav` directly from your section marks—complete with configurable lead-in (`At Mark`, `1 Beat`, `2 Beats`, `1 Bar`), optional pre-cue chime, and **Sync on Save**. Generated cues are flagged `"is_cues": true` and `"pitched": false`, routing strictly to your band IEM bus.
-4. **Publish to Library**: Saves a clean, self-contained folder with `manifest.json`.
+4. **Save Changes or Duplicate Arrangement (`Save As...`)**:
+   - Any change to tempo, key, Bar 1 downbeat, section markers, or stems shows an **Unsaved changes** indicator (plus an amber dot on the **Import Workbench** tab) and highlights **`Save Changes`**.
+   - Clicking **`Save Changes`** (or pressing `Cmd/Ctrl+S`) overwrites `manifest.json` directly with no popup.
+   - Click **`Save As...`** to duplicate the song bundle into your Library under a new title (great for creating alternate short/extended arrangements while keeping the original intact).
 
 ---
 

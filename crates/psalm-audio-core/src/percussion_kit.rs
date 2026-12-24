@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::loader::{decode_audio_to_stereo, save_song_manifest};
 use crate::manifest::{ClickMode, SectionDef, SongManifest, StemDef};
 use crate::percussion::{
-    normalize_loop_sections, DrumLoopSessionPreset, LoadedPercSample, PercussionEngine,
-    PercussionSampleKitData, DEFAULT_PERCUSSION_ROOM_MIX,
+    normalize_loop_sections, DrumLoopSessionPreset, InstrumentSoundShaper, LoadedPercSample,
+    PercussionEngine, PercussionSampleKitData, DEFAULT_PERCUSSION_ROOM_MIX,
 };
 use crate::percussion_patterns::{
     CustomPercussionPattern, GrooveIntensity, HitVariant, PercussionInstrument, PercussionMode,
@@ -43,6 +43,41 @@ pub fn default_loop_sessions_root() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
     home.join("Music").join("PsalmStage").join("LoopSessions")
+}
+
+pub fn default_custom_instruments_root() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    home.join("Music").join("PsalmStage").join("CustomInstruments")
+}
+
+fn default_sound_gain() -> f32 {
+    0.9
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedInstrumentSound {
+    pub id: String,
+    pub name: String,
+    pub instrument: PercussionInstrument,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_sample_path: Option<String>,
+    #[serde(default)]
+    pub rendered_wav_path: String,
+    #[serde(default)]
+    pub tune_semitones: f32,
+    #[serde(default)]
+    pub follow_song_key: bool,
+    #[serde(default = "default_sound_gain")]
+    pub gain: f32,
+    #[serde(default)]
+    pub pan: f32,
+    #[serde(default)]
+    pub shaper: InstrumentSoundShaper,
+    #[serde(default)]
+    pub is_default_for_instrument: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1054,10 +1089,10 @@ pub fn save_percussion_loop(
     final_pattern.id = slug.clone();
     let json = serde_json::to_string_pretty(&final_pattern)
         .map_err(|e| AudioCoreError::Manifest(format!("Failed to serialize loop: {e}")))?;
-    let target = loops_root.join(format!("{slug}.json"));
-    let tmp = loops_root.join(format!("{slug}.json.tmp"));
-    fs::write(&tmp, json)?;
-    fs::rename(&tmp, &target)?;
+        let target = loops_root.join(format!("{slug}.json"));
+        let tmp = loops_root.join(format!("{slug}.json.tmp"));
+        fs::write(&tmp, json)?;
+        fs::rename(&tmp, &target)?;
     Ok(list_percussion_loops(loops_root))
 }
 
@@ -1070,6 +1105,164 @@ pub fn delete_percussion_loop(loops_root: &Path, id: &str) -> Result<Vec<CustomP
         }
     }
     Ok(list_percussion_loops(loops_root))
+}
+
+pub fn list_saved_instrument_sounds(root: &Path) -> Vec<SavedInstrumentSound> {
+    let mut out = Vec::new();
+    let Ok(rd) = fs::read_dir(root) else {
+        return out;
+    };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        if let Ok(raw) = fs::read_to_string(&p) {
+            if let Ok(mut sound) = serde_json::from_str::<SavedInstrumentSound>(&raw) {
+                sound.shaper = sound.shaper.clamped();
+                out.push(sound);
+            }
+        }
+    }
+    out.sort_by(|a, b| {
+        a.instrument
+            .index()
+            .cmp(&b.instrument.index())
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    out
+}
+
+pub fn save_instrument_sound(
+    root: &Path,
+    mut sound: SavedInstrumentSound,
+) -> Result<Vec<SavedInstrumentSound>> {
+    fs::create_dir_all(root)?;
+    let slug = sanitize_slug(&sound.id, "custom-sound");
+    sound.id = slug.clone();
+    if sound.name.trim().is_empty() {
+        sound.name = format!("Custom {:?}", sound.instrument);
+    } else {
+        sound.name = sound.name.trim().to_string();
+    }
+    sound.tune_semitones = if sound.tune_semitones.is_finite() {
+        sound.tune_semitones.clamp(-12.0, 12.0)
+    } else {
+        0.0
+    };
+    sound.gain = if sound.gain.is_finite() {
+        sound.gain.clamp(0.0, 1.5)
+    } else {
+        0.9
+    };
+    sound.pan = if sound.pan.is_finite() {
+        sound.pan.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    sound.shaper = sound.shaper.clamped();
+
+    // Render a reusable stereo 44.1 kHz one-shot WAV preview/asset from the sculpted sound.
+    let mut eng = PercussionEngine::new(KIT_SAMPLE_RATE);
+    eng.mode = PercussionMode::PercussionOnly;
+    eng.room_mix = 0.0;
+    eng.gain = 1.0;
+    eng.set_channel(
+        sound.instrument,
+        Some(true),
+        Some(1.0),
+        Some(0.0),
+        Some(sound.tune_semitones),
+        Some(sound.follow_song_key),
+        Some(sound.shaper),
+        Some(Some(sound.id.clone())),
+        Some(Some(sound.name.clone())),
+    );
+    if let Some(ref src_path) = sound.source_sample_path {
+        if !src_path.trim().is_empty() {
+            if let Ok(loaded) = load_single_instrument_sample(Path::new(src_path)) {
+                eng.set_instrument_sample(
+                    sound.instrument,
+                    Some(Arc::new(loaded)),
+                    Some(src_path.clone()),
+                );
+            }
+        }
+    }
+    eng.trigger_preview(sound.instrument, HitVariant::Standard, 0.92);
+
+    let max_frames = (KIT_SAMPLE_RATE as f32 * 1.5) as usize;
+    let mut left = Vec::with_capacity(max_frames / 2);
+    let mut right = Vec::with_capacity(max_frames / 2);
+    for _ in 0..max_frames {
+        let (l, r) = eng.next_stereo_sample(0);
+        left.push(l);
+        right.push(r);
+    }
+
+    // Trim trailing silence while keeping a clean tail & gentle 10 ms fade-out.
+    let mut last_audible = left
+        .iter()
+        .zip(right.iter())
+        .rposition(|(&l, &r)| l.abs() > 0.0015 || r.abs() > 0.0015)
+        .unwrap_or(0);
+    let min_frames = (KIT_SAMPLE_RATE as usize / 20).min(max_frames);
+    last_audible = (last_audible + KIT_SAMPLE_RATE as usize / 50)
+        .max(min_frames)
+        .min(left.len());
+    left.truncate(last_audible);
+    right.truncate(last_audible);
+    let fade_len = (KIT_SAMPLE_RATE as usize / 100).min(left.len());
+    for i in 0..fade_len {
+        let idx = left.len() - fade_len + i;
+        let fade = 1.0 - (i as f32 / fade_len.max(1) as f32);
+        left[idx] *= fade;
+        right[idx] *= fade;
+    }
+
+    let wav_path = root.join(format!("{slug}.wav"));
+    write_stereo_wav_16(&wav_path, KIT_SAMPLE_RATE, &left, &right)?;
+    sound.rendered_wav_path = wav_path.to_string_lossy().to_string();
+
+    // Ensure at most one default sound per instrument.
+    if sound.is_default_for_instrument {
+        for mut other in list_saved_instrument_sounds(root) {
+            if other.instrument == sound.instrument
+                && other.id != sound.id
+                && other.is_default_for_instrument
+            {
+                other.is_default_for_instrument = false;
+                if let Ok(other_json) = serde_json::to_string_pretty(&other) {
+                    let other_path = root.join(format!("{}.json", other.id));
+                    let _ = fs::write(other_path, other_json);
+                }
+            }
+        }
+    }
+
+    let json = serde_json::to_string_pretty(&sound)
+        .map_err(|e| AudioCoreError::Manifest(format!("Failed to serialize instrument sound: {e}")))?;
+    let target = root.join(format!("{slug}.json"));
+    let tmp = root.join(format!("{slug}.json.tmp"));
+    fs::write(&tmp, json)?;
+    fs::rename(&tmp, &target)?;
+
+    Ok(list_saved_instrument_sounds(root))
+}
+
+pub fn delete_saved_instrument_sound(root: &Path, id: &str) -> Result<Vec<SavedInstrumentSound>> {
+    let slug = sanitize_slug(id, "");
+    if !slug.is_empty() {
+        let json_path = root.join(format!("{slug}.json"));
+        if json_path.exists() {
+            fs::remove_file(json_path)?;
+        }
+        let wav_path = root.join(format!("{slug}.wav"));
+        if wav_path.exists() {
+            fs::remove_file(wav_path)?;
+        }
+    }
+    Ok(list_saved_instrument_sounds(root))
 }
 
 /// Renders a custom or built-in drum loop into an isolated 9-stem Psalm Stage song bundle
@@ -1419,6 +1612,74 @@ mod tests {
 
         let after_del = delete_percussion_loop(&tmp, "my-makossa").unwrap();
         assert!(after_del.is_empty());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_saved_instrument_sound_render_default_overwrite_and_delete() {
+        let tmp = std::env::temp_dir().join(format!(
+            "psalm_custom_inst_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let sound1 = SavedInstrumentSound {
+            id: "lagos-gangan".to_string(),
+            name: "Lagos Gangan".to_string(),
+            instrument: PercussionInstrument::Gangan,
+            source_sample_path: None,
+            rendered_wav_path: String::new(),
+            tune_semitones: 2.0,
+            follow_song_key: false,
+            gain: 0.95,
+            pan: -0.15,
+            shaper: InstrumentSoundShaper {
+                decay: 1.2,
+                tone: 0.25,
+                punch: 0.72,
+                drive: 0.18,
+                trim_start: 0.0,
+                trim_end: 1.0,
+            },
+            is_default_for_instrument: true,
+        };
+        let list1 = save_instrument_sound(&tmp, sound1).expect("save sound1");
+        assert_eq!(list1.len(), 1);
+        assert!(Path::new(&list1[0].rendered_wav_path).is_file());
+        let (interleaved, _sr) = decode_audio_to_stereo(Path::new(&list1[0].rendered_wav_path))
+            .expect("rendered wav decodes cleanly");
+        let peak = interleaved
+            .iter()
+            .fold(0.0_f32, |acc, &v| acc.max(v.abs()));
+        assert!(peak > 0.05, "Rendered instrument WAV must be non-silent, peak={peak}");
+
+        // Second default for Gangan clears first default
+        let sound2 = SavedInstrumentSound {
+            id: "deep-gangan".to_string(),
+            name: "Deep Gangan".to_string(),
+            instrument: PercussionInstrument::Gangan,
+            source_sample_path: None,
+            rendered_wav_path: String::new(),
+            tune_semitones: -3.0,
+            follow_song_key: false,
+            gain: 0.9,
+            pan: 0.0,
+            shaper: InstrumentSoundShaper::default(),
+            is_default_for_instrument: true,
+        };
+        let list2 = save_instrument_sound(&tmp, sound2).expect("save sound2");
+        assert_eq!(list2.len(), 2);
+        let s1 = list2.iter().find(|s| s.id == "lagos-gangan").unwrap();
+        let s2 = list2.iter().find(|s| s.id == "deep-gangan").unwrap();
+        assert!(!s1.is_default_for_instrument);
+        assert!(s2.is_default_for_instrument);
+
+        // Delete removes both .json and .wav
+        let after_del = delete_saved_instrument_sound(&tmp, "lagos-gangan").expect("delete sound1");
+        assert_eq!(after_del.len(), 1);
+        assert!(!tmp.join("lagos-gangan.json").exists());
+        assert!(!tmp.join("lagos-gangan.wav").exists());
         let _ = fs::remove_dir_all(&tmp);
     }
 }

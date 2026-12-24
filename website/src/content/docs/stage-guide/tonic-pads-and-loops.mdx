@@ -54,10 +54,29 @@ Switch styles live or per setlist slot:
 - **Inline Active Rack Customization & 20-Instrument Palette**: Add any of Psalm Stage's 20 instruments directly from the **Add to Active Rack** dropdown (or click **`+ Add Instrument`** / **`Browse All 20 Instruments`**), or swap any existing Active Rack row in place while preserving its painted pattern: **Acoustic Drum Kit** (`Kick`, `Snare`, `HiHat`, `Toms`, `Cymbals`, `SubBoom`), **African & Traditional** (`Gangan` Talking Drum, `Djembe`, `Sekere`, `Bata`, `Omele`, `HandDrums`, `Bell`), **Groove & Ensemble** (10-layer **Rich Ensemble Claps**, `Tambourine`, `Shaker`, `Clave`), and **Melodic & World** (key-synced **Steel Drum**, `Timbales`, `Maracas`).
 - **Per-Instrument WAV Dropper & Tuning (`±12` st)**: Click **`WAV`** on any channel to load a real recorded one-shot (`WAV`/`FLAC`/`MP3`) or click **`+ Import Pack`** to auto-map an entire folder of round-robin recordings into `~/Music/PsalmStage/PercussionKits/`. Tune drums (`±12` st) or let **Steel Drum** auto-follow the active song key (Major/Minor).
 
-### Authoring Multi-Section Drum Loop Sessions in Loop Studio
-1. Switch to the **Loop Studio** tab in the top navigation bar.
-2. Click **`+ New Loop`** to start a named blank loop from scratch (choosing your **Loop Name**, **Time Sig**, **BPM**, and **Cycle Length**), or select a starter style to customize.
-3. Adjust the **Time Signature** (`2/4`, `3/4`, `4/4`, `5/4`, `6/4`, `6/8`, `7/8`, `9/8`, or `12/8`) and meter-aware **Grid** subdivision (`8th Notes`, `16th Notes`, or `Triplets`). Changing meters automatically updates the sequencer grid columns, beat headers, audition clock, and every section in the session while keeping beat positions intact.
-4. Customize your instruments directly in the **Active Rack** (swap any row's instrument or add any of the 20 instruments inline) and paint hits across the **`Quiet`**, **`Groove`**, **`Build`**, and **`Full`** section tabs (or **`+ Section`**), even while **`▶ PLAY LOOP`** is running.
-5. Click **`Save Loop`** or **`Save Session`** to store your loop under its name, or click **`+ Add Session to Setlist`** to send it directly to Live Stage. Saved sessions and custom loops appear immediately in **Setlist Studio's Loop Library** tab with their time signature badge so you can attach them to any song at any time.
-6. **Export Multi-Stem Bundles**: Export any custom groove as a standard multi-stem song bundle (`WAV` + `manifest.json`, with stems marked `"pitched": false`) ready for Setlist Studio or any DAW.
+### Authoring & Managing Loops in Loop Studio
+1. Switch to the **Loop Studio** tab in the top navigation bar (or click **Open Loop Studio →** on Live Stage).
+2. Use the single unified top-bar transport while working in Loop Studio:
+   - **`PLAY LOOP (Space)` / `STOP LOOP (Space)`** starts and stops the loop groove directly (the `Space` key works here too).
+   - **`Bar : Beat` & Beat Dots** animate live with the loop's time signature.
+   - **`Click: ON (M)` / `Click: MUTED (M)`** (or the `M` key) mutes or unmutes the metronome in real time with no restart, without altering any setlist slot's saved Click Mode.
+   - **`LOOP BPM`** rotary dial (highlighted in violet) sets the loop's tempo directly; use **`Tap`** or **`Sync`** in Loop Studio's Tempo Tools strip to tap a tempo or re-lock to the active Live Stage song BPM.
+3. Use the collapsible **Loop Library** pane on the left to manage all of your grooves in one unified place:
+   - **My Loops**: Search, click to load and edit, duplicate, or delete any saved loop with inline two-step confirmation (**Delete → Confirm Delete / Cancel**).
+   - **Starters**: Click any of the 15 built-in groove styles to load it immediately as an editable draft.
+   - **`+ New Loop`**: Start from a **Blank Grid** or any starter groove with your own name, time signature, BPM, and cycle length (`1B`, `2B`, or `4B`).
+4. Keep the sequencer focused while expanding secondary tools only when needed:
+   - Click **`Auto-Build Sections`** to automatically derive `Quiet`, `Groove`, `Build`, and `Full` variations from one painted pattern, use **`Copy from...`** to duplicate another section into the active tab, or click **`Clear Section`** (with one-click **`Undo Clear`**) to wipe all hits across every bar of the active section without touching other sections.
+   - Use **`Copy from...`** and **`Clear Bar`** directly beside the `Bar 1` / `Bar 2` / `All` tabs (with one-click **`Undo Clear`**) to copy any bar into the active bar or across all bars, clear only the current bar, or clear all bars.
+   - Expand **`Sound & Mix`** for Sound Kits, `+ Import Pack`, `+ Gen 5 Kits`, meter-aware Grid subdivision (`8th`, `16th`, or `Triplets`), Preview Gate, Swing, Room, and Master Gain.
+   - Expand **`Quick Tools`** for one-click layers (`+ 4-on-Floor Kick`, `+ 2 & 4 Claps`, `+ Groove Shaker`, `+ Offbeat Tamb`) and turnaround fills.
+   - Click **`Sound`** on any track row (for example **Gangan**, **Claps**, or **Djembe**) to open the inline **Instrument Sound Editor**: audition all 4 hit variants (`Normal`, `Accent`, `Soft`, `Special`), load a custom `WAV/MP3` sample (with **Start / End Trim**), sculpt **Tune (`±12` st)**, **Tone**, **Decay**, **Punch**, **Drive**, and **Pan**, then click **`Save Changes`** to save it as a reusable sound (baked to a 44.1 kHz stereo WAV in `~/Music/PsalmStage/CustomInstruments/`). Use **`Save As...`** to duplicate, **`Delete`** (two-step confirm) to remove, or check **Use as default in future loops** so every new loop automatically picks up your customized sound.
+   - Expand **`Export WAV`** to render any groove as a toggleable multi-stem song bundle (`WAV` + `manifest.json`).
+5. **Save Changes vs. Save As**:
+   - When you make edits, an **Unsaved changes** badge appears (along with an amber dot on the **Loop Studio** tab) and the **`Save Changes`** button highlights.
+   - Clicking **`Save Changes`** (or pressing `Cmd/Ctrl+S`) **overwrites the existing loop in place with no popup** and automatically propagates your updated groove to any songs in the current setlist using that loop.
+   - Click **`Save As...`** to save a separate duplicate copy under a new name while keeping the original intact.
+6. **Attach to Any Song or the Entire Setlist (`Attach to Setlist ▾`)**:
+   - **Specific Song(s)**: Check one or more songs in your active setlist, pick **Smart** (Layer on backing-track songs, Percussion Only on Loop Songs), **Layer**, or **Percussion Only**, optionally sync BPM and meter, and click **Attach to Selected**.
+   - **Entire Setlist**: Apply the loop across every song in your active setlist in one click.
+   - **`+ New Loop Song`**: Add the loop directly to your setlist as a standalone groove slot and jump to Live Stage.

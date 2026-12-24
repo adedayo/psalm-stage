@@ -196,6 +196,40 @@ export interface ExportLoopBundleResult {
   stem_files: string[];
 }
 
+export interface InstrumentSoundShaper {
+  decay: number;
+  tone: number;
+  punch: number;
+  drive: number;
+  trim_start: number;
+  trim_end: number;
+}
+
+export function defaultInstrumentSoundShaper(): InstrumentSoundShaper {
+  return {
+    decay: 1.0,
+    tone: 0.0,
+    punch: 0.5,
+    drive: 0.0,
+    trim_start: 0.0,
+    trim_end: 1.0,
+  };
+}
+
+export interface SavedInstrumentSound {
+  id: string;
+  name: string;
+  instrument: PercussionInstrument;
+  source_sample_path?: string | null;
+  rendered_wav_path: string;
+  tune_semitones: number;
+  follow_song_key: boolean;
+  gain: number;
+  pan: number;
+  shaper: InstrumentSoundShaper;
+  is_default_for_instrument: boolean;
+}
+
 export interface PercussionChannelConfig {
   instrument: PercussionInstrument;
   enabled: boolean;
@@ -204,6 +238,9 @@ export interface PercussionChannelConfig {
   tune_semitones?: number;
   follow_song_key?: boolean;
   sample_path?: string | null;
+  shaper?: InstrumentSoundShaper;
+  sound_preset_id?: string | null;
+  sound_preset_name?: string | null;
 }
 
 export interface DrumLoopSessionPreset {
@@ -1042,6 +1079,9 @@ export type EngineCommand =
         pan?: number | null;
         tune_semitones?: number | null;
         follow_song_key?: boolean | null;
+        shaper?: InstrumentSoundShaper | null;
+        sound_preset_id?: string | null;
+        sound_preset_name?: string | null;
       };
     }
   | { type: 'ResetPercussionMix' }

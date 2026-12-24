@@ -6,6 +6,7 @@ import {
   EventEmitter,
   HostListener,
   Input,
+  OnDestroy,
   Output,
   ViewChild,
   computed,
@@ -140,7 +141,7 @@ const WORKBENCH_ZOOM_STEPS = [1, 2, 4, 8, 16, 32] as const;
   templateUrl: './import-workbench.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class ImportWorkbenchComponent {
+export class ImportWorkbenchComponent implements OnDestroy {
   protected readonly stage = inject(PsalmStageService);
   protected readonly snap = this.stage.snapshot;
   protected readonly chromaticKeys = CHROMATIC_KEYS;
@@ -203,6 +204,17 @@ export class ImportWorkbenchComponent {
   readonly workbenchNotice = signal<string | null>(null);
   readonly soloedStems = signal<string[]>([]);
   readonly forceReextract = signal(false);
+  readonly savedManifestDigest = signal<string>('');
+  readonly saveAsOpen = signal(false);
+  readonly saveAsTitle = signal('');
+  readonly saveAsBusy = signal(false);
+  readonly arrangementDirty = computed<boolean>(() => {
+    const m = this.manifest();
+    if (!m) return false;
+    const baseline = this.savedManifestDigest();
+    if (!baseline) return true;
+    return JSON.stringify(m) !== baseline;
+  });
   private preSoloMuted: Record<string, boolean> | null = null;
   private lastHandledJobKey = '';
   private openSeq = 0;
@@ -227,6 +239,10 @@ export class ImportWorkbenchComponent {
   private lastDragTimingSyncAt = 0;
 
   constructor() {
+    effect(() => {
+      this.stage.workbenchDirty.set(this.arrangementDirty());
+    });
+
     effect(() => {
       const cfg = this.stage.workbenchConfig();
       this.pathFfmpeg.set(cfg.ffmpeg_path ?? '');
@@ -740,6 +756,10 @@ export class ImportWorkbenchComponent {
       return;
     }
     this.manifest.set(inspected.manifest);
+    this.savedManifestDigest.set(
+      inspected.has_existing_manifest ? JSON.stringify(inspected.manifest) : '',
+    );
+    this.saveAsOpen.set(false);
     this.generatedCuePlacements.set([]);
     const hasAutoCues = ['cues', 'section_cues'].some((k) => {
       const s = inspected.manifest.stems?.[k];
@@ -1483,9 +1503,18 @@ export class ImportWorkbenchComponent {
     return trimmed;
   }
 
+  ngOnDestroy(): void {
+    this.stage.workbenchDirty.set(false);
+  }
+
   @HostListener('window:keydown', ['$event'])
   onWorkbenchKeydown(event: KeyboardEvent): void {
     if (!this.manifest()) return;
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      void this.saveToLibrary(false);
+      return;
+    }
     const target = event.target as HTMLElement | null;
     const tag = target?.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || target?.isContentEditable) {
@@ -2243,6 +2272,7 @@ export class ImportWorkbenchComponent {
     const ok = await this.stage.saveSongManifest(dir, workingManifest, true);
     if (!ok) return;
 
+    this.savedManifestDigest.set(JSON.stringify(workingManifest));
     await this.stage.refreshLibrary();
     this.workbenchNotice.set(
       alsoAddToSetlist
@@ -2257,6 +2287,41 @@ export class ImportWorkbenchComponent {
       });
     }
     this.savedToLibrary.emit(dir);
+  }
+
+  openSaveAsDrawer(): void {
+    const m = this.manifest();
+    if (!m) return;
+    const next = !this.saveAsOpen();
+    this.saveAsOpen.set(next);
+    if (next) {
+      this.saveAsTitle.set(`${m.title} (Alt Arrangement)`);
+    }
+  }
+
+  async confirmSaveAsArrangement(): Promise<void> {
+    const m = this.manifest();
+    const dir = this.loadedDir();
+    const newTitle = this.saveAsTitle().trim();
+    if (!m || !dir || !newTitle || this.saveAsBusy()) return;
+
+    const err = this.validateManifest({ ...m, title: newTitle });
+    if (err) {
+      this.workbenchError.set(err);
+      return;
+    }
+
+    this.saveAsBusy.set(true);
+    try {
+      const newDir = await this.stage.duplicateSongBundle(dir, newTitle, m);
+      if (!newDir) return;
+      this.saveAsOpen.set(false);
+      await this.openFolderInWorkbench(newDir);
+      this.workbenchNotice.set(`Duplicated arrangement as "${newTitle}" in your Library.`);
+      this.savedToLibrary.emit(newDir);
+    } finally {
+      this.saveAsBusy.set(false);
+    }
   }
 
   async saveToolchainPaths(): Promise<void> {

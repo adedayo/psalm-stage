@@ -324,6 +324,9 @@ mod tests {
                 tune_semitones: 0.0,
                 follow_song_key: false,
                 sample_path: None,
+                shaper: crate::percussion::InstrumentSoundShaper::default(),
+                sound_preset_id: None,
+                sound_preset_name: None,
             }],
             ..StageSessionState::default()
         };

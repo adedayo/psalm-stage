@@ -24,8 +24,9 @@ use crate::pad::{
 };
 use crate::percussion::{
     default_loop_sections, default_percussion_channels, normalize_loop_sections,
-    section_intensity_from_name, DrumLoopSessionPreset, LoopSectionDef, LoopSwitchTiming,
-    PercussionChannelConfig, PercussionEngine, PercussionLockConfig, DEFAULT_PERCUSSION_ROOM_MIX,
+    section_intensity_from_name, DrumLoopSessionPreset, InstrumentSoundShaper, LoopSectionDef,
+    LoopSwitchTiming, PercussionChannelConfig, PercussionEngine, PercussionLockConfig,
+    DEFAULT_PERCUSSION_ROOM_MIX,
 };
 use crate::percussion_kit::{load_percussion_kit_from_dir, load_single_instrument_sample};
 use crate::percussion_patterns::{
@@ -414,6 +415,12 @@ pub enum EngineCommand {
         tune_semitones: Option<f32>,
         #[serde(default)]
         follow_song_key: Option<bool>,
+        #[serde(default)]
+        shaper: Option<InstrumentSoundShaper>,
+        #[serde(default)]
+        sound_preset_id: Option<Option<String>>,
+        #[serde(default)]
+        sound_preset_name: Option<Option<String>>,
     },
     ResetPercussionMix,
     LockCurrentPercussionToSlot(usize),
@@ -2358,6 +2365,9 @@ impl MixerState {
                             Some(incoming.pan),
                             Some(incoming.tune_semitones),
                             Some(incoming.follow_song_key),
+                            Some(incoming.shaper),
+                            Some(incoming.sound_preset_id.clone()),
+                            Some(incoming.sound_preset_name.clone()),
                         );
                         if let Some(ref sample_path) = incoming.sample_path {
                             if let Ok(loaded) = load_single_instrument_sample(Path::new(sample_path))
@@ -2509,6 +2519,9 @@ impl MixerState {
                 pan,
                 tune_semitones,
                 follow_song_key,
+                shaper,
+                sound_preset_id,
+                sound_preset_name,
             } => {
                 self.percussion.set_channel(
                     instrument,
@@ -2517,6 +2530,9 @@ impl MixerState {
                     pan,
                     tune_semitones,
                     follow_song_key,
+                    shaper,
+                    sound_preset_id,
+                    sound_preset_name,
                 );
                 self.sync_active_percussion_lock();
             }
@@ -2694,6 +2710,9 @@ impl MixerState {
                 Some(ch.pan),
                 Some(ch.tune_semitones),
                 Some(ch.follow_song_key),
+                Some(ch.shaper),
+                Some(ch.sound_preset_id.clone()),
+                Some(ch.sound_preset_name.clone()),
             );
             if let Some(ref sample_path) = ch.sample_path {
                 if let Ok(loaded) = load_single_instrument_sample(Path::new(sample_path)) {
@@ -3800,13 +3819,15 @@ impl MixerState {
                     let cur_beat = self.percussion_audition_beat;
                     self.percussion
                         .advance_and_trigger_step_forced(cur_beat, aud_bpb, true);
-                    if self.percussion_audition_with_click && !self.click_muted {
-                        let beat_idx = cur_beat.floor() as i64;
-                        if self.percussion_audition_last_beat != Some(beat_idx) {
-                            self.percussion_audition_last_beat = Some(beat_idx);
+                    let beat_idx = cur_beat.floor() as i64;
+                    if self.percussion_audition_last_beat != Some(beat_idx) {
+                        self.percussion_audition_last_beat = Some(beat_idx);
+                        if self.percussion_audition_with_click && !self.click_muted {
                             let is_downbeat = (beat_idx % aud_bpb as i64) == 0;
                             self.click_synth.trigger(is_downbeat);
                         }
+                    }
+                    if self.percussion_audition_with_click && !self.click_muted {
                         click_sample = self.click_synth.next_sample() * self.click_gain;
                     }
                     self.percussion_audition_beat += beat_inc;
@@ -4127,7 +4148,11 @@ impl MixerState {
             ((self.source_frame_pos - src_latency).max(0.0)) / self.sample_rate as f64
         };
         let bpb = self.song.manifest.beats_per_bar();
-        let (bar, beat) = if let Some(bridge_beat) = self.percussion_bridge_beat {
+        let (bar, beat, snap_bpb) = if self.percussion_audition_playing && !self.is_playing {
+            let aud_bpb = self.percussion_audition_bpb.max(1) as u32;
+            let total_beats = self.percussion_audition_beat.max(0.0).floor() as u32;
+            (total_beats / aud_bpb + 1, total_beats % aud_bpb + 1, aud_bpb)
+        } else if let Some(bridge_beat) = self.percussion_bridge_beat {
             let latency_beats = if self.is_stretch_bypassed() || self.song.stems.is_empty() {
                 0.0
             } else {
@@ -4138,10 +4163,10 @@ impl MixerState {
             let audible_beat = (bridge_beat - latency_beats).max(0.0);
             let total_beats = audible_beat.floor() as u32;
             let bpb_u = bpb.max(1);
-            (total_beats / bpb_u + 1, total_beats % bpb_u + 1)
+            (total_beats / bpb_u + 1, total_beats % bpb_u + 1, bpb)
         } else {
             let (b, bt, _) = self.song.manifest.seconds_to_bar_beat(cur_sec);
-            (b, bt)
+            (b, bt, bpb)
         };
         let (routing_mode, master_gain) = shared_routing
             .read()
@@ -4160,7 +4185,7 @@ impl MixerState {
             snap.is_playing = self.is_playing;
             snap.current_bar = bar;
             snap.current_beat = beat;
-            snap.beats_per_bar = self.song.manifest.beats_per_bar();
+            snap.beats_per_bar = snap_bpb;
             snap.current_position_sec = cur_sec;
             snap.total_duration_sec = self.song.total_frames as f64 / self.sample_rate as f64;
             snap.active_section_id = self
@@ -5760,6 +5785,9 @@ mod tests {
                 tune_semitones: 0.0,
                 follow_song_key: false,
                 sample_path: None,
+                shaper: InstrumentSoundShaper::default(),
+                sound_preset_id: None,
+                sound_preset_name: None,
             }],
             ..crate::session::StageSessionState::default()
         };
@@ -5864,6 +5892,90 @@ mod tests {
         assert!(state.percussion_audition_playing);
         state.handle_command(EngineCommand::StopPercussionAudition, &shared);
         assert!(!state.percussion_audition_playing);
+    }
+
+    #[test]
+    fn test_percussion_audition_snapshot_bar_beat_and_live_click_mute() {
+        let sample_rate = 48000;
+        let song = generate_demo_song(sample_rate);
+        let snap = Arc::new(RwLock::new(build_snapshot(
+            &song,
+            "Test Output",
+            sample_rate,
+            2,
+            OutputRoutingMode::SplitLeftRight,
+        )));
+        let (producer, _consumer) = RingBuffer::<BusFrame>::new(4096);
+        let shared = Arc::new(RwLock::new(SharedRouting {
+            mode: OutputRoutingMode::SplitLeftRight,
+            master_gain: 1.0,
+        }));
+        let mut state = MixerState::new_for_test(song, sample_rate, producer);
+        state.handle_command(EngineCommand::SetPercussionIemSend(0.0), &shared);
+        state.handle_command(EngineCommand::SetClickMuted(false), &shared);
+        state.handle_command(
+            EngineCommand::StartPercussionAudition {
+                bpm: 120.0,
+                beats_per_bar: 3,
+                with_click: true,
+            },
+            &shared,
+        );
+        state.publish_snapshot(&snap, &shared);
+        {
+            let s = snap.read().unwrap();
+            assert_eq!(s.beats_per_bar, 3);
+            assert_eq!(s.current_bar, 1);
+            assert_eq!(s.current_beat, 1);
+        }
+
+        // Render slightly over 1 beat at 120 BPM (24000 frames per beat at 48kHz)
+        let mut iem_peak_on = 0.0_f32;
+        for _ in 0..26 {
+            for f in state.render_block(1024) {
+                iem_peak_on = iem_peak_on.max(f.iem_l.abs()).max(f.iem_r.abs());
+            }
+        }
+        assert!(iem_peak_on > 0.02, "expected audible click on IEM, got {}", iem_peak_on);
+        state.publish_snapshot(&snap, &shared);
+        {
+            let s = snap.read().unwrap();
+            assert_eq!(s.beats_per_bar, 3);
+            assert_eq!(s.current_bar, 1);
+            assert_eq!(s.current_beat, 2);
+        }
+
+        // Mute click live without stopping audition
+        state.handle_command(EngineCommand::SetClickMuted(true), &shared);
+        assert!(state.percussion_audition_playing);
+        let mut iem_peak_muted = 0.0_f32;
+        for _ in 0..25 {
+            for f in state.render_block(1024) {
+                iem_peak_muted = iem_peak_muted.max(f.iem_l.abs()).max(f.iem_r.abs());
+            }
+        }
+        assert!(
+            iem_peak_muted < 0.0001,
+            "expected muted click to silence IEM, got {}",
+            iem_peak_muted
+        );
+
+        // Unmute click live and advance past the next beat boundary (no restart)
+        let beat_before_unmute = state.percussion_audition_beat;
+        state.handle_command(EngineCommand::SetClickMuted(false), &shared);
+        assert!(state.percussion_audition_playing);
+        let mut iem_peak_restored = 0.0_f32;
+        for _ in 0..25 {
+            for f in state.render_block(1024) {
+                iem_peak_restored = iem_peak_restored.max(f.iem_l.abs()).max(f.iem_r.abs());
+            }
+        }
+        assert!(state.percussion_audition_beat > beat_before_unmute);
+        assert!(
+            iem_peak_restored > 0.02,
+            "expected click to return on next beat after unmute, got {}",
+            iem_peak_restored
+        );
     }
 
     #[test]

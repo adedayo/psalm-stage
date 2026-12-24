@@ -72,37 +72,58 @@
       </button>
       <button
         type="button"
-        class="px-3 py-1.5 rounded-md transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+        class="px-3 py-1.5 rounded-md transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
         [disabled]="liveLock()"
         [class]="workspaceMode() === 'studio'
           ? 'bg-amber-500 text-zinc-950 font-semibold shadow-sm'
           : 'text-zinc-400 hover:text-zinc-100'"
         (click)="setWorkspaceMode('studio')"
       >
-        Setlist Studio
+        <span>Setlist Studio</span>
+        @if (stage.setlistDirty()) {
+          <span
+            data-testid="nav-dirty-studio"
+            class="h-2 w-2 rounded-full bg-amber-300 ring-1 ring-zinc-950/60"
+            title="Unsaved setlist changes"
+          ></span>
+        }
       </button>
       <button
         type="button"
         data-testid="workspace-tab-loops"
-        class="px-3 py-1.5 rounded-md transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+        class="px-3 py-1.5 rounded-md transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
         [disabled]="liveLock()"
         [class]="workspaceMode() === 'loops'
           ? 'bg-violet-500 text-white font-semibold shadow-sm'
           : 'text-zinc-400 hover:text-zinc-100'"
         (click)="setWorkspaceMode('loops')"
       >
-        Loop Studio
+        <span>Loop Studio</span>
+        @if (stage.loopStudioDirty()) {
+          <span
+            data-testid="nav-dirty-loops"
+            class="h-2 w-2 rounded-full bg-amber-300 ring-1 ring-zinc-950/60"
+            title="Unsaved loop changes"
+          ></span>
+        }
       </button>
       <button
         type="button"
-        class="px-3 py-1.5 rounded-md transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+        class="px-3 py-1.5 rounded-md transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
         [disabled]="liveLock()"
         [class]="workspaceMode() === 'workbench'
           ? 'bg-cyan-500 text-zinc-950 font-semibold shadow-sm'
           : 'text-zinc-400 hover:text-zinc-100'"
         (click)="setWorkspaceMode('workbench')"
       >
-        Import Workbench
+        <span>Import Workbench</span>
+        @if (stage.workbenchDirty()) {
+          <span
+            data-testid="nav-dirty-workbench"
+            class="h-2 w-2 rounded-full bg-amber-300 ring-1 ring-zinc-950/60"
+            title="Unsaved arrangement changes"
+          ></span>
+        }
       </button>
     </nav>
 
@@ -111,12 +132,15 @@
       <button
         hlmBtn
         type="button"
+        data-testid="header-play-stop-btn"
         (click)="onPlayStop()"
-        [class]="snap().is_playing
+        [class]="isTransportPlaying()
           ? 'bg-red-600 hover:bg-red-500 text-white font-semibold px-6 h-11 text-sm shadow-sm'
           : 'bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-6 h-11 text-sm shadow-sm'"
       >
-        {{ snap().is_playing ? 'STOP (Space)' : 'PLAY (Space)' }}
+        {{ isLoopWorkspace()
+          ? (isTransportPlaying() ? 'STOP LOOP (Space)' : 'PLAY LOOP (Space)')
+          : (isTransportPlaying() ? 'STOP (Space)' : 'PLAY (Space)') }}
       </button>
 
       @if (stage.bindingLabelFor({ type: 'PlayStop' }); as bindLabel) {
@@ -152,7 +176,7 @@
           @for (beat of beatDots(); track beat) {
             <span
               class="h-3 w-3 rounded-full transition-colors"
-              [class]="snap().is_playing && snap().current_beat === beat
+              [class]="(snap().is_playing || snap().percussion_audition_playing) && snap().current_beat === beat
                 ? (beat === 1 ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]' : 'bg-emerald-400')
                 : 'bg-zinc-800'"
             ></span>
@@ -207,28 +231,30 @@
           </span>
         }
 
-        <div class="flex flex-col justify-center rounded-md border border-zinc-800 bg-zinc-950 px-2 h-11">
-          <div class="text-[9px] uppercase tracking-wider text-zinc-500 leading-none mb-0.5">
-            @if (snap().click_mode === 'IntroOnly') {
-              Auto-off Bar {{ snap().click_intro_end_bar }}
-            } @else {
-              Click Mode
-            }
+        @if (!isLoopWorkspace()) {
+          <div class="flex flex-col justify-center rounded-md border border-zinc-800 bg-zinc-950 px-2 h-11">
+            <div class="text-[9px] uppercase tracking-wider text-zinc-500 leading-none mb-0.5">
+              @if (snap().click_mode === 'IntroOnly') {
+                Auto-off Bar {{ snap().click_intro_end_bar }}
+              } @else {
+                Click Mode
+              }
+            </div>
+            <select
+              data-testid="stage-click-mode-select"
+              aria-label="Metronome Click Mode"
+              class="bg-transparent text-xs font-medium text-zinc-200 focus:outline-none disabled:opacity-50"
+              [disabled]="liveLock()"
+              [ngModel]="snap().click_mode"
+              (ngModelChange)="onClickModeChange($event)"
+              title="Per-song metronome setting: Always On, Intro Only (auto-mutes after Intro), or Off"
+            >
+              <option value="AlwaysOn" class="bg-zinc-950">Always On</option>
+              <option value="IntroOnly" class="bg-zinc-950">Intro Only</option>
+              <option value="Off" class="bg-zinc-950">Off</option>
+            </select>
           </div>
-          <select
-            data-testid="stage-click-mode-select"
-            aria-label="Metronome Click Mode"
-            class="bg-transparent text-xs font-medium text-zinc-200 focus:outline-none disabled:opacity-50"
-            [disabled]="liveLock()"
-            [ngModel]="snap().click_mode"
-            (ngModelChange)="onClickModeChange($event)"
-            title="Per-song metronome setting: Always On, Intro Only (auto-mutes after Intro), or Off"
-          >
-            <option value="AlwaysOn" class="bg-zinc-950">Always On</option>
-            <option value="IntroOnly" class="bg-zinc-950">Intro Only</option>
-            <option value="Off" class="bg-zinc-950">Off</option>
-          </select>
-        </div>
+        }
       </div>
     </div>
 
@@ -267,16 +293,16 @@
 
       <!-- BPM Control Dial -->
       <app-rotary-dial
-        label="BPM"
-        [value]="snap().current_bpm"
-        [min]="30"
-        [max]="260"
+        [label]="isLoopWorkspace() ? 'LOOP BPM' : 'BPM'"
+        [value]="activeHeaderBpm()"
+        [min]="isLoopWorkspace() ? 40 : 30"
+        [max]="isLoopWorkspace() ? 240 : 260"
         [step]="1"
         [editable]="true"
         [disabled]="liveLock()"
-        accent="amber"
-        inputAriaLabel="Global Tempo BPM"
-        dialAriaLabel="Tempo BPM Rotary Dial"
+        [accent]="isLoopWorkspace() ? 'violet' : 'amber'"
+        [inputAriaLabel]="isLoopWorkspace() ? 'Loop Audition BPM' : 'Global Tempo BPM'"
+        [dialAriaLabel]="isLoopWorkspace() ? 'Loop Audition Tempo Dial' : 'Tempo BPM Rotary Dial'"
         decrementAriaLabel="Decrease Tempo by 1 BPM"
         incrementAriaLabel="Increase Tempo by 1 BPM"
         inputTestId="header-bpm-input"
@@ -1365,22 +1391,12 @@
                 variant="outline"
                 size="xs"
                 type="button"
-                data-testid="percussion-studio-toggle"
-                (click)="onTogglePercussionStudio()"
-              >
-                {{ percussionStudioOpen() ? 'Close Studio' : 'Loop Studio' }}
-              </button>
-              <button
-                hlmBtn
-                variant="outline"
-                size="xs"
-                type="button"
                 data-testid="stage-open-loop-studio-btn"
                 [disabled]="liveLock()"
                 (click)="setWorkspaceMode('loops')"
-                class="border-violet-500/40 text-violet-300 hover:bg-violet-500/10"
+                class="border-violet-500/40 text-violet-300 hover:bg-violet-500/10 font-semibold"
               >
-                Full Studio →
+                Open Loop Studio →
               </button>
               <button
                 hlmBtn
@@ -1492,323 +1508,6 @@
               />
             </div>
           </div>
-
-          @if (percussionStudioOpen()) {
-            <div
-              data-testid="percussion-loop-studio"
-              class="pt-2.5 border-t border-zinc-800 space-y-2.5"
-            >
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-1.5">
-                  <span class="text-[11px] font-semibold text-amber-300">Dynamic Loop Studio</span>
-                  @if (snap().percussion_custom_pattern; as activeCustom) {
-                    <span class="rounded bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.5 text-[10px] text-amber-200">
-                      Custom: {{ activeCustom.name }}
-                    </span>
-                  } @else {
-                    <span class="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
-                      Using Preset
-                    </span>
-                  }
-                </div>
-                <div class="flex flex-wrap items-center gap-1">
-                  <button
-                    hlmBtn
-                    variant="outline"
-                    size="xs"
-                    type="button"
-                    data-testid="clone-style-loop-btn"
-                    (click)="onCloneStyleIntoEditor()"
-                  >
-                    Clone Preset
-                  </button>
-                  <button
-                    hlmBtn
-                    variant="outline"
-                    size="xs"
-                    type="button"
-                    data-testid="new-blank-loop-btn"
-                    (click)="onNewBlankLoop(16, 1)"
-                  >
-                    Blank 4/4
-                  </button>
-                  @if (snap().percussion_custom_pattern) {
-                    <button
-                      hlmBtn
-                      variant="ghost"
-                      size="xs"
-                      type="button"
-                      (click)="onUseBuiltInPresetPattern()"
-                    >
-                      Revert Preset
-                    </button>
-                  }
-                </div>
-              </div>
-
-              <!-- Saved loops + loop name / save / delete -->
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <div class="flex items-center gap-1">
-                  <select
-                    aria-label="Saved Custom Loops"
-                    class="flex-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-100"
-                    [ngModel]="snap().percussion_custom_pattern?.id ?? ''"
-                    (ngModelChange)="onSelectSavedLoop($event)"
-                  >
-                    <option value="">-- Built-in Style Preset --</option>
-                    @for (lp of stage.percussionLoops(); track lp.id) {
-                      <option [value]="lp.id">{{ lp.name }} ({{ lp.hits.length }} hits)</option>
-                    }
-                  </select>
-                  @if (snap().percussion_custom_pattern; as curLp) {
-                    <button
-                      type="button"
-                      (click)="onDeleteCustomLoop(curLp.id)"
-                      class="rounded border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[10px] text-rose-300 hover:bg-rose-500/20 cursor-pointer"
-                      title="Delete saved loop"
-                    >
-                      Del
-                    </button>
-                  }
-                </div>
-                <div class="flex items-center gap-1">
-                  <input
-                    type="text"
-                    aria-label="Custom Loop Name"
-                    class="flex-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-100"
-                    [ngModel]="loopDraft().name"
-                    (ngModelChange)="onLoopDraftNameChange($event)"
-                    placeholder="Custom loop name"
-                  />
-                  <button
-                    hlmBtn
-                    variant="secondary"
-                    size="xs"
-                    type="button"
-                    data-testid="save-custom-loop-btn"
-                    (click)="onSaveCustomLoop()"
-                  >
-                    Save Loop
-                  </button>
-                </div>
-              </div>
-
-              <!-- Grid settings & paint brush -->
-              <div class="flex flex-wrap items-center gap-2 rounded border border-zinc-800 bg-zinc-950/70 p-2 text-[11px]">
-                <div class="flex items-center gap-1">
-                  <span class="text-zinc-500">Grid:</span>
-                  <select
-                    aria-label="Loop Time Signature"
-                    class="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 font-mono text-[11px]"
-                    [ngModel]="loopDraftTimeSigKey()"
-                    (ngModelChange)="onLoopDraftTimeSigChange($event)"
-                  >
-                    @for (opt of loopTimeSignatureOptions; track opt.value) {
-                      <option [value]="opt.value">{{ opt.label }}</option>
-                    }
-                  </select>
-                  <select
-                    aria-label="Step Grid Resolution"
-                    class="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[11px]"
-                    [ngModel]="loopDraft().steps_per_bar"
-                    (ngModelChange)="onLoopDraftGridChange(+$event)"
-                  >
-                    @for (opt of loopDraftGridOptions(); track opt.stepsPerBar) {
-                      <option [ngValue]="opt.stepsPerBar">{{ opt.shortLabel }}</option>
-                    }
-                  </select>
-                  <select
-                    aria-label="Bars in Cycle"
-                    class="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[11px]"
-                    [ngModel]="loopDraft().bars_in_cycle"
-                    (ngModelChange)="onLoopDraftBarsChange(+$event)"
-                  >
-                    <option [value]="1">1 Bar</option>
-                    <option [value]="2">2 Bars</option>
-                    <option [value]="4">4 Bars</option>
-                  </select>
-                </div>
-
-                <div class="flex items-center gap-1">
-                  <span class="text-zinc-500">Paint Intensity:</span>
-                  @for (lvl of ['Low', 'Medium', 'High']; track lvl) {
-                    <button
-                      type="button"
-                      (click)="loopPaintIntensity.set($any(lvl))"
-                      class="rounded border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer"
-                      [class]="loopPaintIntensity() === lvl
-                        ? (lvl === 'Low' ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200' : lvl === 'Medium' ? 'border-amber-400 bg-amber-500/25 text-amber-200' : 'border-orange-400 bg-orange-500/25 text-orange-200')
-                        : 'border-zinc-800 bg-zinc-900 text-zinc-400'"
-                    >
-                      {{ lvl === 'Medium' ? 'Med+' : lvl === 'High' ? 'High+' : 'All' }}
-                    </button>
-                  }
-                </div>
-
-                <div class="flex items-center gap-1">
-                  <span class="text-zinc-500">Hit:</span>
-                  @for (v of ['Standard', 'Accent', 'Soft', 'Special']; track v) {
-                    <button
-                      type="button"
-                      (click)="loopPaintVariant.set($any(v))"
-                      class="rounded border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer"
-                      [class]="loopPaintVariant() === v
-                        ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                        : 'border-zinc-800 bg-zinc-900 text-zinc-400'"
-                    >
-                      {{ v === 'Standard' ? 'Std' : v === 'Special' ? 'Talk/Log' : v }}
-                    </button>
-                  }
-                </div>
-
-                <div class="flex items-center gap-1.5 min-w-[110px]">
-                  <span class="text-zinc-500">Swing {{ loopDraft().swing * 100 | number: '1.0-0' }}%</span>
-                  <div class="w-16">
-                    <hlm-slider
-                      [min]="0"
-                      [max]="0.35"
-                      [step]="0.01"
-                      [value]="[loopDraft().swing]"
-                      (valueChange)="onLoopDraftSwingSlider($event)"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <!-- 9-Instrument Interactive Step Sequencer -->
-              <div class="overflow-x-auto rounded border border-zinc-800 bg-zinc-950 p-1.5" data-testid="percussion-step-grid">
-                <div class="min-w-[540px] space-y-1">
-                  <!-- Beat header numbers -->
-                  <div class="flex items-center gap-1">
-                    <div class="w-24 shrink-0 text-[10px] text-zinc-500 pl-1">Instrument</div>
-                    <div
-                      class="flex-1 grid gap-0.5"
-                      [style.grid-template-columns]="'repeat(' + loopStepIndices().length + ', minmax(0, 1fr))'"
-                    >
-                      @for (st of loopStepIndices(); track st) {
-                        <div
-                          class="text-center text-[9px] font-mono rounded-xs py-0.5"
-                          [class]="snap().percussion_current_step === st
-                            ? 'bg-emerald-500/40 text-emerald-100 font-bold'
-                            : st % 4 === 0
-                              ? 'text-zinc-300 font-semibold'
-                              : 'text-zinc-600'"
-                        >
-                          {{ st % 4 === 0 ? st / 4 + 1 : '·' }}
-                        </div>
-                      }
-                    </div>
-                  </div>
-
-                  @for (ch of snap().percussion_channels; track ch.instrument) {
-                    <div class="flex items-center gap-1">
-                      <div class="w-24 shrink-0 flex items-center justify-between gap-1 pr-1">
-                        <button
-                          type="button"
-                          (click)="onTogglePercussionInstrument(ch.instrument, ch.enabled)"
-                          class="text-[10px] font-semibold truncate cursor-pointer text-left"
-                          [class]="ch.enabled ? 'text-zinc-200' : 'text-zinc-600 line-through'"
-                          [title]="'Toggle ' + percussionInstrumentFullLabel(ch.instrument)"
-                        >
-                          {{ percussionInstrumentShortLabel(ch.instrument) }}
-                        </button>
-                        <button
-                          type="button"
-                          (click)="onAuditionInstrument(ch.instrument)"
-                          class="rounded border border-zinc-700 bg-zinc-900 px-1 py-0 text-[9px] text-zinc-400 hover:text-emerald-300 cursor-pointer"
-                          title="Audition hit"
-                        >
-                          ▶
-                        </button>
-                      </div>
-
-                      <div
-                        class="flex-1 grid gap-0.5"
-                        [style.grid-template-columns]="'repeat(' + loopStepIndices().length + ', minmax(0, 1fr))'"
-                      >
-                        @for (st of loopStepIndices(); track st) {
-                          @let hit = loopStepHit(ch.instrument, st);
-                          <button
-                            type="button"
-                            [attr.data-testid]="'step-' + ch.instrument + '-' + st"
-                            (click)="onToggleLoopStep(ch.instrument, st)"
-                            class="h-5 rounded-xs border transition-colors cursor-pointer flex items-center justify-center text-[8px] font-bold"
-                            [class]="hit
-                              ? (hit.min_intensity === 'Low'
-                                  ? 'border-emerald-400 bg-emerald-500/70 text-zinc-950'
-                                  : hit.min_intensity === 'Medium'
-                                    ? 'border-amber-400 bg-amber-500/70 text-zinc-950'
-                                    : 'border-orange-400 bg-orange-500/75 text-zinc-950')
-                              : (st % 4 === 0
-                                  ? 'border-zinc-700/80 bg-zinc-900 hover:bg-zinc-800'
-                                  : 'border-zinc-800/70 bg-zinc-950 hover:bg-zinc-800/80')"
-                            [class.ring-1]="snap().percussion_current_step === st"
-                            [class.ring-white]="snap().percussion_current_step === st"
-                            [title]="hit ? ch.instrument + ' (' + hit.variant + ' @ ' + hit.min_intensity + ')' : 'Add hit'"
-                          >
-                            {{ hit ? (hit.variant === 'Accent' ? '!' : hit.variant === 'Soft' ? '·' : hit.variant === 'Special' ? '★' : '') : '' }}
-                          </button>
-                        }
-                      </div>
-                    </div>
-                  }
-                </div>
-              </div>
-
-              <!-- Export 9-Stem Multi-Track Song Bundle -->
-              <div class="rounded border border-zinc-800 bg-zinc-950/70 p-2 space-y-2">
-                <div class="flex items-center justify-between text-[11px]">
-                  <span class="font-semibold text-zinc-200">Export Toggleable Multi-Stem Song Bundle</span>
-                  <span class="text-[10px] text-zinc-500">{{ snap().current_bpm | number: '1.0-0' }} BPM · Isolated WAV stems</span>
-                </div>
-                <div class="flex flex-wrap items-center gap-2 text-[11px]">
-                  <input
-                    type="text"
-                    aria-label="Export Loop Bundle Title"
-                    class="flex-1 min-w-[140px] rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
-                    [ngModel]="loopExportTitle()"
-                    (ngModelChange)="loopExportTitle.set($event)"
-                    placeholder="Bundle title (e.g. Makossa Praise 129 BPM)"
-                  />
-                  <select
-                    aria-label="Export Bars"
-                    class="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs"
-                    [ngModel]="loopExportBars()"
-                    (ngModelChange)="loopExportBars.set(+$event)"
-                  >
-                    <option [value]="4">4 Bars Loop</option>
-                    <option [value]="8">8 Bars</option>
-                    <option [value]="16">16 Bars</option>
-                    <option [value]="32">32 Bars</option>
-                  </select>
-                  <label class="flex items-center gap-1 text-[11px] text-zinc-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      [ngModel]="loopExportDynamic()"
-                      (ngModelChange)="loopExportDynamic.set($event)"
-                    />
-                    Dynamic Build
-                  </label>
-                  <button
-                    hlmBtn
-                    variant="default"
-                    size="xs"
-                    type="button"
-                    data-testid="export-loop-bundle-btn"
-                    [disabled]="loopExportBusy()"
-                    (click)="onExportLoopBundle()"
-                  >
-                    {{ loopExportBusy() ? 'Rendering WAVs…' : 'Export 9-Stem Bundle' }}
-                  </button>
-                </div>
-                @if (loopExportStatus(); as expMsg) {
-                  <div class="text-[11px] text-emerald-300" data-testid="export-loop-status">
-                    {{ expMsg }}
-                  </div>
-                }
-              </div>
-            </div>
-          }
 
           @if (percussionMixerExpanded()) {
             <div data-testid="percussion-instrument-mixer" class="pt-2 border-t border-zinc-800 space-y-2">
@@ -2272,20 +1971,106 @@
             >
               Open Setlist
             </button>
+            @if (stage.setlistDirty()) {
+              <span
+                hlmBadge
+                variant="outline"
+                data-testid="live-setlist-unsaved-badge"
+                class="border-amber-500/60 bg-amber-500/15 text-amber-200 text-[10px]"
+              >
+                Unsaved changes
+              </span>
+            }
+            @if (stage.setlistDirty()) {
+              <button
+                hlmBtn
+                size="xs"
+                type="button"
+                data-testid="live-save-setlist-btn"
+                [disabled]="liveLock() || !hasCurrentSetlistContent()"
+                (click)="saveSetlistChanges()"
+                class="bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold ring-1 ring-amber-300/60"
+                title="Overwrite the active setlist file with no popup (Cmd/Ctrl+S)"
+              >
+                Save Changes
+              </button>
+            } @else {
+              <button
+                hlmBtn
+                variant="ghost"
+                size="xs"
+                type="button"
+                data-testid="live-save-setlist-btn"
+                [disabled]="liveLock() || !hasCurrentSetlistContent()"
+                (click)="saveSetlistChanges()"
+                title="Overwrite the active setlist file with no popup (Cmd/Ctrl+S)"
+              >
+                Saved
+              </button>
+            }
             <button
               hlmBtn
               variant="ghost"
               size="xs"
               type="button"
-              [disabled]="liveLock() || snap().setlist_items.length === 0"
-              (click)="saveSetlistToFile()"
+              data-testid="live-save-as-setlist-btn"
+              [disabled]="liveLock() || !hasCurrentSetlistContent()"
+              (click)="openLiveSaveAs()"
             >
-              Save Setlist
+              Save As...
             </button>
           </div>
         </div>
 
         <div hlmCardContent class="space-y-2.5">
+          <!-- Save As Setlist Inline Drawer -->
+          @if (liveSaveAsOpen() && !liveLock()) {
+            <div
+              data-testid="live-save-as-drawer"
+              class="rounded-lg border border-cyan-500/40 bg-cyan-950/20 p-3 flex flex-wrap items-center gap-2 text-xs"
+            >
+              <label for="live-save-as-name-input" class="font-semibold text-cyan-200 shrink-0">
+                Save copy as:
+              </label>
+              <input
+                id="live-save-as-name-input"
+                type="text"
+                data-testid="live-save-as-name-input"
+                class="flex-1 min-w-[180px] rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-zinc-100"
+                [ngModel]="liveSaveAsName()"
+                (ngModelChange)="liveSaveAsName.set($event)"
+                (keydown.enter)="saveLiveSetlistAsManaged()"
+              />
+              <button
+                hlmBtn
+                size="xs"
+                type="button"
+                class="bg-cyan-500 hover:bg-cyan-400 text-zinc-950 font-semibold"
+                (click)="saveLiveSetlistAsManaged()"
+              >
+                Save Copy
+              </button>
+              <button
+                hlmBtn
+                variant="outline"
+                size="xs"
+                type="button"
+                (click)="saveLiveSetlistAsFile()"
+              >
+                Save .json File...
+              </button>
+              <button
+                hlmBtn
+                variant="ghost"
+                size="xs"
+                type="button"
+                (click)="liveSaveAsOpen.set(false)"
+              >
+                Cancel
+              </button>
+            </div>
+          }
+
           <!-- Create New Setlist Drawer (Save current & start fresh) -->
           @if (newSetlistDrawerOpen() && !liveLock()) {
             <div
@@ -3431,9 +3216,20 @@
       <div class="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl p-5 space-y-4 text-zinc-100">
         <div class="flex items-start justify-between gap-3 border-b border-zinc-800 pb-3">
           <div>
-            <h2 class="text-base font-semibold">
-              {{ songEditorHasManifest() ? 'Edit Song Bundle Manifest' : 'New Song Bundle Setup' }}
-            </h2>
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="text-base font-semibold">
+                {{ songEditorHasManifest() ? 'Edit Song Bundle Manifest' : 'New Song Bundle Setup' }}
+              </h2>
+              @if (songEditorDirty()) {
+                <span
+                  hlmBadge
+                  variant="outline"
+                  class="border-amber-500/60 bg-amber-500/15 text-amber-200 text-[10px]"
+                >
+                  Unsaved changes
+                </span>
+              }
+            </div>
             <p class="text-xs text-zinc-400 font-mono truncate max-w-xl">
               {{ songEditorDir() }}
               @if (songEditorDurationSec() > 0) {
@@ -3616,9 +3412,27 @@
 
         <div class="flex items-center justify-end gap-2 border-t border-zinc-800 pt-3">
           <button hlmBtn variant="outline" size="sm" type="button" (click)="closeSongEditor()">Cancel</button>
-          <button hlmBtn size="sm" type="button" (click)="saveSongEditorManifest()">
-            Save manifest.json & Load Song
-          </button>
+          @if (songEditorDirty()) {
+            <button
+              hlmBtn
+              size="sm"
+              type="button"
+              (click)="saveSongEditorManifest()"
+              class="bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold ring-1 ring-amber-300/60"
+            >
+              Save Changes &amp; Load Song
+            </button>
+          } @else {
+            <button
+              hlmBtn
+              variant="outline"
+              size="sm"
+              type="button"
+              (click)="saveSongEditorManifest()"
+            >
+              Saved
+            </button>
+          }
         </div>
       </div>
     </div>

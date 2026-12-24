@@ -507,6 +507,13 @@
           <div class="min-w-[10rem] text-center rounded border border-zinc-800 bg-zinc-950 px-2.5 py-1 font-mono text-xs text-zinc-200 whitespace-nowrap tabular-nums">
             {{ formatTime(snap().current_position_sec) }} • Bar {{ snap().current_bar }}:{{ snap().current_beat }}
           </div>
+          @if (arrangementDirty()) {
+            <button hlmBtn size="xs" type="button" data-testid="workbench-header-save-btn"
+              (click)="saveToLibrary(false)"
+              class="bg-amber-500! hover:bg-amber-400! text-zinc-950! font-semibold ring-1 ring-amber-300/60 whitespace-nowrap">
+              Save Changes
+            </button>
+          }
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
@@ -1251,16 +1258,63 @@
           </div>
           }
         </div>
-        <div class="flex items-center gap-2">
-          <button hlmBtn variant="outline" size="sm" type="button" (click)="saveToLibrary(false)">
-            Save to Library
+        <div class="flex flex-wrap items-center gap-2">
+          @if (arrangementDirty()) {
+            <span hlmBadge variant="outline" data-testid="workbench-unsaved-badge"
+              class="border-amber-500/60 bg-amber-500/15 text-amber-200 text-[10px]">
+              Unsaved changes
+            </span>
+          } @else {
+            <span hlmBadge variant="outline" class="border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-[10px]">
+              Saved
+            </span>
+          }
+          @if (arrangementDirty()) {
+            <button hlmBtn size="sm" type="button"
+              data-testid="workbench-save-changes-btn" (click)="saveToLibrary(false)"
+              class="bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold ring-1 ring-amber-300/60"
+              title="Overwrite manifest.json directly with no popup (Cmd/Ctrl+S)">
+              Save Changes
+            </button>
+          } @else {
+            <button hlmBtn variant="outline" size="sm" type="button"
+              data-testid="workbench-save-changes-btn" (click)="saveToLibrary(false)"
+              title="Overwrite manifest.json directly with no popup (Cmd/Ctrl+S)">
+              Saved
+            </button>
+          }
+          <button hlmBtn variant="outline" size="sm" type="button"
+            data-testid="workbench-save-as-btn" (click)="openSaveAsDrawer()">
+            Save As...
           </button>
           <button hlmBtn size="sm" type="button" class="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
             (click)="saveToLibrary(true)">
-            Save & Add to Setlist
+            Save &amp; Add to Setlist
           </button>
         </div>
       </div>
+
+      @if (saveAsOpen()) {
+        <form data-testid="workbench-save-as-drawer" (ngSubmit)="confirmSaveAsArrangement()"
+          class="rounded-lg border border-cyan-500/40 bg-cyan-950/20 px-3 py-2.5 flex flex-wrap items-center gap-2 text-xs">
+          <label for="workbench-save-as-title-input" class="font-semibold text-cyan-200 shrink-0">
+            Duplicate arrangement as:
+          </label>
+          <input id="workbench-save-as-title-input" name="saveAsTitle" type="text"
+            data-testid="workbench-save-as-title-input"
+            class="flex-1 min-w-[220px] rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-zinc-100"
+            [ngModelOptions]="{ standalone: true }" [ngModel]="saveAsTitle()"
+            (ngModelChange)="saveAsTitle.set($event)" />
+          <button hlmBtn size="xs" type="submit" data-testid="workbench-save-as-confirm-btn"
+            [disabled]="saveAsBusy()"
+            class="bg-cyan-500 hover:bg-cyan-400 text-zinc-950 font-semibold">
+            {{ saveAsBusy() ? 'Duplicating...' : 'Duplicate to Library' }}
+          </button>
+          <button hlmBtn variant="ghost" size="xs" type="button" (click)="saveAsOpen.set(false)">
+            Cancel
+          </button>
+        </form>
+      }
       }
     </section>
   </div>

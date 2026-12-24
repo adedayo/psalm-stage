@@ -27,10 +27,8 @@ import {
   SERVICE_SECTION_PRESETS,
   defaultLoopSections,
   type ClickMode,
-  type CustomPatternHit,
   type CustomPercussionPattern,
   type GrooveIntensity,
-  type HitVariant,
   type LoopSectionDef,
   type LoopSwitchTiming,
   type MidiTarget,
@@ -67,7 +65,6 @@ import {
   parseBatchCrossfadeInput,
   resolveBatchGroovePatch,
   resolveBatchTargetSlots,
-  serializeSetlistManifest,
   toggleMultiSelectSlot,
   type SetlistBucket,
   type SetlistStarterTemplate,
@@ -78,14 +75,8 @@ import { RotaryDialComponent } from './components/rotary-dial/rotary-dial.compon
 import { SetlistStudioComponent } from './components/setlist-studio/setlist-studio.component';
 import {
   LOOP_TIME_SIGNATURE_OPTIONS,
-  changePatternTimeSignature,
-  expandPatternBars,
-  formatTimeSignature,
-  getGridOptionsForTimeSignature,
   parseTimeSignature,
-  rescalePatternGrid,
   resolvePatternTimeSignature,
-  sanitizeLoopId,
 } from './models/loop-pattern.helpers';
 import { PsalmStageService, SONG_KEY_OPTIONS } from './services/psalm-stage.service';
 
@@ -300,6 +291,8 @@ export class App {
   protected readonly newSetlistStarter = signal<SetlistStarterTemplate>('sunday-service');
   protected readonly newSetlistSaveCurrent = signal<boolean>(true);
   protected readonly newSetlistBusy = signal<boolean>(false);
+  protected readonly liveSaveAsOpen = signal<boolean>(false);
+  protected readonly liveSaveAsName = signal<string>('');
   protected readonly hasMissingSundaySections = computed<boolean>(() => {
     const existing = new Set(this.snap().setlist_sections.map((s) => s.kind));
     return SUNDAY_SERVICE_SECTION_KINDS.some((k) => !existing.has(k));
@@ -345,48 +338,8 @@ export class App {
     }
     return s.percussion_channels.filter((ch) => used.has(ch.instrument) || !ch.enabled);
   });
-  protected readonly percussionStudioOpen = signal<boolean>(false);
   protected readonly loopTimeSignatureOptions = LOOP_TIME_SIGNATURE_OPTIONS;
-  protected readonly loopDraft = signal<CustomPercussionPattern>({
-    id: 'sunday-makossa',
-    name: 'Sunday Makossa Loop',
-    steps_per_bar: 16,
-    bars_in_cycle: 1,
-    swing: 0.03,
-    is_compound: false,
-    time_signature: [4, 4],
-    hits: [],
-  });
-  protected readonly loopDraftTimeSigKey = computed<string>(() =>
-    formatTimeSignature(resolvePatternTimeSignature(this.loopDraft())),
-  );
-  protected readonly loopDraftGridOptions = computed(() => {
-    const d = this.loopDraft();
-    const ts = resolvePatternTimeSignature(d);
-    const base = getGridOptionsForTimeSignature(ts);
-    if (base.some((o) => o.stepsPerBar === d.steps_per_bar)) {
-      return base;
-    }
-    return [
-      ...base,
-      {
-        stepsPerBar: d.steps_per_bar,
-        label: `Custom (${d.steps_per_bar} Steps)`,
-        shortLabel: `${d.steps_per_bar} Steps`,
-        stepsPerBeat: Math.max(1, Math.round(d.steps_per_bar / Math.max(1, ts[0]))),
-        isCompound: d.is_compound,
-        subdivisionKind: 'sixteenth' as const,
-      },
-    ];
-  });
-  protected readonly loopPaintIntensity = signal<GrooveIntensity>('Low');
-  protected readonly loopPaintVariant = signal<HitVariant>('Standard');
-  protected readonly loopExportTitle = signal<string>('Sunday Makossa Groove');
-  protected readonly loopExportBars = signal<number>(16);
-  protected readonly loopExportDynamic = signal<boolean>(true);
-  protected readonly loopExportBusy = signal<boolean>(false);
   protected readonly loopKitBusy = signal<boolean>(false);
-  protected readonly loopExportStatus = signal<string | null>(null);
 
   constructor() {
     effect(() => {
@@ -408,6 +361,14 @@ export class App {
   protected readonly songEditorDurationSec = signal(0);
   protected readonly songEditorAvailableFiles = signal<string[]>([]);
   protected readonly songEditorManifest = signal<SongManifest | null>(null);
+  protected readonly songEditorSavedDigest = signal('');
+  protected readonly songEditorDirty = computed(() => {
+    const m = this.songEditorManifest();
+    if (!m) return false;
+    const baseline = this.songEditorSavedDigest();
+    if (!baseline) return true;
+    return JSON.stringify(m) !== baseline;
+  });
   protected readonly songEditorAddToSetlist = signal(false);
   protected readonly songEditorError = signal<string | null>(null);
 
@@ -464,6 +425,16 @@ export class App {
     return mode === 'SplitClickLeftMusicRight' || mode === 'MultiOutClickLeftMusicRight';
   });
 
+  protected readonly isLoopWorkspace = computed(() => this.workspaceMode() === 'loops');
+
+  protected readonly isTransportPlaying = computed(() =>
+    this.isLoopWorkspace() ? this.snap().percussion_audition_playing : this.snap().is_playing,
+  );
+
+  protected readonly activeHeaderBpm = computed(() =>
+    this.isLoopWorkspace() ? this.stage.loopStudioBpm() : this.snap().current_bpm,
+  );
+
   protected readonly shouldShowUpdateBanner = computed(() => {
     const update = this.stage.availableUpdate();
     const dismissed = this.stage.updateDismissed();
@@ -473,38 +444,54 @@ export class App {
 
   @HostListener('window:keydown', ['$event'])
   protected onGlobalKeydown(ev: KeyboardEvent): void {
-    const tag = (ev.target as HTMLElement | null)?.tagName;
+    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 's') {
+      if (this.songEditorOpen()) {
+        ev.preventDefault();
+        void this.saveSongEditorManifest();
+        return;
+      }
+      if (this.workspaceMode() === 'stage' && !this.liveLock()) {
+        ev.preventDefault();
+        void this.saveSetlistChanges();
+        return;
+      }
+    }
+    const targetEl = ev.target as HTMLElement | null;
+    const tag = targetEl?.tagName;
     if (
       tag === 'INPUT' ||
       tag === 'SELECT' ||
       tag === 'TEXTAREA' ||
+      targetEl?.isContentEditable ||
       this.songEditorOpen() ||
-      this.workspaceMode() !== 'stage'
+      (this.workspaceMode() !== 'stage' && this.workspaceMode() !== 'loops')
     ) {
       return;
     }
     if (ev.code === 'Space') {
       ev.preventDefault();
-      void this.stage.sendCommand({ type: 'PlayStop' });
-    } else if (ev.key === 'l' || ev.key === 'L') {
-      ev.preventDefault();
-      void this.stage.sendCommand({ type: 'ToggleLoop' });
-    } else if (ev.key === 'p' || ev.key === 'P') {
-      ev.preventDefault();
-      void this.stage.sendCommand({ type: 'TogglePad' });
+      this.onPlayStop();
     } else if (ev.key === 'm' || ev.key === 'M') {
       ev.preventDefault();
       void this.stage.sendCommand({ type: 'ToggleClickMuted' });
-    } else if (/^[1-9]$/.test(ev.key)) {
-      const slot = Number(ev.key) - 1;
-      if (this.isDrumLoopSession()) {
-        if (slot < this.snap().loop_sections.length) {
-          ev.preventDefault();
-          void this.stage.sendCommand({ type: 'SelectLoopSectionBySlot', payload: slot });
-        }
-      } else if (slot < this.snap().sections.length) {
+    } else if (this.workspaceMode() === 'stage') {
+      if (ev.key === 'l' || ev.key === 'L') {
         ev.preventDefault();
-        void this.stage.sendCommand({ type: 'QueueSectionBySlot', payload: slot });
+        void this.stage.sendCommand({ type: 'ToggleLoop' });
+      } else if (ev.key === 'p' || ev.key === 'P') {
+        ev.preventDefault();
+        void this.stage.sendCommand({ type: 'TogglePad' });
+      } else if (/^[1-9]$/.test(ev.key)) {
+        const slot = Number(ev.key) - 1;
+        if (this.isDrumLoopSession()) {
+          if (slot < this.snap().loop_sections.length) {
+            ev.preventDefault();
+            void this.stage.sendCommand({ type: 'SelectLoopSectionBySlot', payload: slot });
+          }
+        } else if (slot < this.snap().sections.length) {
+          ev.preventDefault();
+          void this.stage.sendCommand({ type: 'QueueSectionBySlot', payload: slot });
+        }
       }
     }
   }
@@ -513,7 +500,12 @@ export class App {
     if (this.liveLock() && mode !== 'stage') {
       return;
     }
-    if (mode !== 'loops') {
+    if (this.workspaceMode() === 'loops' && mode !== 'loops') {
+      if (this.snap().percussion_audition_playing) {
+        void this.stage.sendCommand({ type: 'StopPercussionAudition' });
+      }
+      this.loopStudioTargetSlot.set(null);
+    } else if (mode !== 'loops') {
       this.loopStudioTargetSlot.set(null);
     }
     this.workspaceMode.set(mode);
@@ -557,6 +549,15 @@ export class App {
   protected onPlayStop(): void {
     if (this.stage.midiAssignMode()) {
       this.stage.startListeningForTarget({ type: 'PlayStop' }, 'Play / Stop', 'Momentary');
+      return;
+    }
+    if (this.isLoopWorkspace()) {
+      const bridge = this.stage.loopStudioTransport();
+      if (bridge) {
+        bridge.togglePlay();
+      } else if (this.snap().percussion_audition_playing) {
+        void this.stage.sendCommand({ type: 'StopPercussionAudition' });
+      }
       return;
     }
     void this.stage.sendCommand({ type: 'PlayStop' });
@@ -749,6 +750,10 @@ export class App {
       return;
     }
     if (this.liveLock()) return;
+    if (this.isLoopWorkspace()) {
+      this.stage.loopStudioTransport()?.adjustBpm(delta);
+      return;
+    }
     const selected = this.validSelectedSlots();
     if (selected.length > 0) {
       const nextBpm = Math.max(
@@ -763,6 +768,13 @@ export class App {
 
   protected onHeaderBpmChange(val: string | number): void {
     if (this.liveLock()) return;
+    if (this.isLoopWorkspace()) {
+      const parsed = parseBatchBpmInput(val);
+      if (parsed?.kind === 'bpm') {
+        this.stage.loopStudioTransport()?.setBpm(parsed.value);
+      }
+      return;
+    }
     const parsed = parseBatchBpmInput(val);
     if (parsed?.kind !== 'bpm') return;
     const selected = this.validSelectedSlots();
@@ -844,7 +856,7 @@ export class App {
       return;
     }
     void this.stage.sendCommand({ type: 'SetClickMuted', payload: muted });
-    if (!this.liveLock()) {
+    if (!this.liveLock() && !this.isLoopWorkspace()) {
       this.dispatchBatchToSelected({ click_mode: muted ? 'Off' : 'AlwaysOn' });
     }
   }
@@ -1317,12 +1329,33 @@ export class App {
     }
   }
 
-  protected async saveSetlistToFile(): Promise<void> {
+  protected async saveSetlistChanges(): Promise<void> {
     if (this.liveLock()) return;
-    const manifest = serializeSetlistManifest(this.snap());
-    const path = await this.stage.pickSaveSetlistFile(`${manifest.id}.json`);
-    if (path) {
-      await this.stage.saveSetlistToDisk(path, manifest);
+    await this.stage.saveCurrentSetlistChanges();
+  }
+
+  protected openLiveSaveAs(): void {
+    if (this.liveLock()) return;
+    const next = !this.liveSaveAsOpen();
+    this.liveSaveAsOpen.set(next);
+    if (next) {
+      this.liveSaveAsName.set(`${this.snap().setlist_name} Copy`);
+    }
+  }
+
+  protected async saveLiveSetlistAsManaged(): Promise<void> {
+    if (this.liveLock()) return;
+    const ok = await this.stage.saveCurrentSetlistAsManaged(this.liveSaveAsName());
+    if (ok) {
+      this.liveSaveAsOpen.set(false);
+    }
+  }
+
+  protected async saveLiveSetlistAsFile(): Promise<void> {
+    if (this.liveLock()) return;
+    const ok = await this.stage.saveCurrentSetlistAsFile(this.liveSaveAsName());
+    if (ok) {
+      this.liveSaveAsOpen.set(false);
     }
   }
 
@@ -1706,7 +1739,6 @@ export class App {
         ...found,
         hits: found.hits.map((h) => ({ ...h })),
       };
-      this.loopDraft.set(copy);
       void this.stage.sendCommand({ type: 'SetCustomPercussionPattern', payload: copy });
       if (this.snap().percussion_mode === 'Off') {
         void this.stage.sendCommand({ type: 'SetPercussionMode', payload: 'PercussionOnly' });
@@ -1800,84 +1832,6 @@ export class App {
     }
   }
 
-  protected async onTogglePercussionStudio(): Promise<void> {
-    const next = !this.percussionStudioOpen();
-    this.percussionStudioOpen.set(next);
-    if (next) {
-      const curCustom = this.snap().percussion_custom_pattern;
-      if (curCustom) {
-        this.loopDraft.set({ ...curCustom, hits: curCustom.hits.map((h) => ({ ...h })) });
-      } else {
-        await this.onCloneStyleIntoEditor(false);
-      }
-    }
-  }
-
-  protected async onCloneStyleIntoEditor(applyLive = true): Promise<void> {
-    const style = this.snap().percussion_style;
-    const label =
-      PERCUSSION_STYLE_OPTIONS.find((o) => o.value === style)?.label ?? String(style);
-    const id = `custom-${style.toLowerCase()}`;
-    const cloned = await this.stage.cloneStyleToCustomPattern(
-      style,
-      id,
-      `Custom ${label}`,
-    );
-    this.loopDraft.set(cloned);
-    if (applyLive) {
-      await this.stage.sendCommand({ type: 'SetCustomPercussionPattern', payload: cloned });
-    }
-  }
-
-  protected onNewBlankLoop(stepsPerBar = 16, barsInCycle = 1): void {
-    const blank: CustomPercussionPattern = {
-      id: `custom-loop-${Date.now().toString().slice(-4)}`,
-      name: 'My Custom Worship Loop',
-      steps_per_bar: stepsPerBar,
-      bars_in_cycle: barsInCycle,
-      swing: 0,
-      is_compound: stepsPerBar === 12 || stepsPerBar === 24,
-      hits: [],
-    };
-    this.loopDraft.set(blank);
-    void this.stage.sendCommand({ type: 'SetCustomPercussionPattern', payload: blank });
-  }
-
-  protected onUseBuiltInPresetPattern(): void {
-    void this.stage.sendCommand({ type: 'SetCustomPercussionPattern', payload: null });
-  }
-
-  protected onSelectSavedLoop(loopId: string): void {
-    if (!loopId) {
-      this.onUseBuiltInPresetPattern();
-      return;
-    }
-    const found = this.stage.percussionLoops().find((l) => l.id === loopId);
-    if (!found) return;
-    const copy: CustomPercussionPattern = {
-      ...found,
-      hits: found.hits.map((h) => ({ ...h })),
-    };
-    this.loopDraft.set(copy);
-    void this.stage.sendCommand({ type: 'SetCustomPercussionPattern', payload: copy });
-  }
-
-  protected async onSaveCustomLoop(): Promise<void> {
-    const cur = this.loopDraft();
-    const cleanName = cur.name.trim() || 'Custom Worship Loop';
-    const updated: CustomPercussionPattern = { ...cur, id: sanitizeLoopId(cleanName), name: cleanName };
-    this.loopDraft.set(updated);
-    await this.stage.savePercussionLoop(updated);
-    await this.stage.sendCommand({ type: 'SetCustomPercussionPattern', payload: updated });
-  }
-
-  protected async onDeleteCustomLoop(id: string): Promise<void> {
-    await this.stage.deletePercussionLoop(id);
-    if (this.snap().percussion_custom_pattern?.id === id) {
-      await this.stage.sendCommand({ type: 'SetCustomPercussionPattern', payload: null });
-    }
-  }
-
   protected onTogglePercussionAudition(): void {
     const s = this.snap();
     if (s.percussion_audition_playing) {
@@ -1892,167 +1846,9 @@ export class App {
       payload: {
         bpm: Math.round(s.current_bpm || 112),
         beats_per_bar: beatsPerBar,
-        with_click: false,
+        with_click: true,
       },
     });
-  }
-
-  protected onLoopDraftNameChange(name: string): void {
-    this.loopDraft.update((d) => ({ ...d, name }));
-  }
-
-  protected onLoopDraftTimeSigChange(tsKey: string): void {
-    const nextTs = parseTimeSignature(tsKey);
-    const updated = changePatternTimeSignature(this.loopDraft(), nextTs);
-    this.loopDraft.set(updated);
-    void this.stage.sendCommand({ type: 'SetCustomPercussionPattern', payload: updated });
-    const s = this.snap();
-    if (s.percussion_audition_playing) {
-      void this.stage.sendCommand({
-        type: 'StartPercussionAudition',
-        payload: {
-          bpm: Math.round(s.percussion_audition_bpm || s.current_bpm || 112),
-          beats_per_bar: nextTs[0],
-          with_click: false,
-        },
-      });
-    }
-  }
-
-  protected onLoopDraftBarsChange(bars: number): void {
-    this.loopDraft.update((d) => {
-      const next = expandPatternBars(d, bars);
-      void this.stage.sendCommand({ type: 'SetCustomPercussionPattern', payload: next });
-      return next;
-    });
-  }
-
-  protected onLoopDraftGridChange(stepsPerBar: number): void {
-    this.loopDraft.update((d) => {
-      const next = rescalePatternGrid(d, stepsPerBar);
-      void this.stage.sendCommand({ type: 'SetCustomPercussionPattern', payload: next });
-      return next;
-    });
-  }
-
-  protected onLoopDraftSwingSlider(values: number[]): void {
-    if (values.length === 0) return;
-    const swing = Math.max(0, Math.min(0.35, values[0]));
-    this.loopDraft.update((d) => {
-      const next = { ...d, swing };
-      void this.stage.sendCommand({ type: 'SetCustomPercussionPattern', payload: next });
-      return next;
-    });
-  }
-
-  protected loopStepIndices(): number[] {
-    const d = this.loopDraft();
-    const total = Math.max(4, Math.min(96, d.steps_per_bar * d.bars_in_cycle));
-    return Array.from({ length: total }, (_, i) => i);
-  }
-
-  protected loopStepHit(
-    instrument: PercussionInstrument,
-    step: number,
-  ): CustomPatternHit | undefined {
-    return this.loopDraft().hits.find(
-      (h) => h.instrument === instrument && h.step === step,
-    );
-  }
-
-  protected onToggleLoopStep(instrument: PercussionInstrument, step: number): void {
-    const paintIntensity = this.loopPaintIntensity();
-    const paintVariant = this.loopPaintVariant();
-    let added = false;
-    this.loopDraft.update((d) => {
-      const existing = d.hits.find(
-        (h) => h.instrument === instrument && h.step === step,
-      );
-      let nextHits: CustomPatternHit[];
-      if (
-        existing &&
-        existing.min_intensity === paintIntensity &&
-        existing.variant === paintVariant
-      ) {
-        nextHits = d.hits.filter(
-          (h) => !(h.instrument === instrument && h.step === step),
-        );
-      } else {
-        added = true;
-        const vel =
-          paintVariant === 'Accent'
-            ? 0.96
-            : paintVariant === 'Soft'
-              ? 0.62
-              : 0.84;
-        const newHit: CustomPatternHit = {
-          step,
-          instrument,
-          velocity: vel,
-          variant: paintVariant,
-          min_intensity: paintIntensity,
-        };
-        nextHits = [
-          ...d.hits.filter((h) => !(h.instrument === instrument && h.step === step)),
-          newHit,
-        ];
-      }
-      const next = { ...d, hits: nextHits };
-      void this.stage.sendCommand({ type: 'SetCustomPercussionPattern', payload: next });
-      return next;
-    });
-    if (added) {
-      void this.stage.sendCommand({
-        type: 'TriggerPercussionPreview',
-        payload: {
-          instrument,
-          variant: paintVariant,
-          velocity: paintVariant === 'Accent' ? 0.95 : 0.85,
-        },
-      });
-    }
-  }
-
-  protected onAuditionInstrument(instrument: PercussionInstrument): void {
-    const variant: HitVariant =
-      instrument === 'HandDrums' ? 'Special' : 'Standard';
-    void this.stage.sendCommand({
-      type: 'TriggerPercussionPreview',
-      payload: { instrument, variant, velocity: 0.9 },
-    });
-  }
-
-  protected async onExportLoopBundle(): Promise<void> {
-    if (this.loopExportBusy()) return;
-    this.loopExportBusy.set(true);
-    this.loopExportStatus.set(null);
-    try {
-      const s = this.snap();
-      const useCustom = s.percussion_custom_pattern ?? null;
-      const spb = useCustom?.steps_per_bar ?? (s.percussion_style === 'Woro' || s.percussion_style === 'Worship68' ? 12 : 16);
-      const ts: [number, number] = spb === 12 || spb === 24 ? [6, 8] : [4, 4];
-      const title =
-        this.loopExportTitle().trim() || useCustom?.name || 'Sunday Percussion Loop';
-      const res = await this.stage.exportPercussionLoopBundle({
-        title,
-        bpm: s.current_bpm,
-        time_signature: ts,
-        bars: this.loopExportBars(),
-        dynamic_arrangement: this.loopExportDynamic(),
-        intensity: s.percussion_intensity,
-        room_mix: s.percussion_room_mix,
-        style: s.percussion_style,
-        custom_pattern: useCustom,
-        kit_dir: s.percussion_kit_dir,
-      });
-      if (res) {
-        this.loopExportStatus.set(
-          `Saved "${res.title}" (${res.stem_files.length} isolated stems) to ${res.song_dir}`,
-        );
-      }
-    } finally {
-      this.loopExportBusy.set(false);
-    }
   }
 
   protected onToggleActiveSlotPercussionLock(): void {
@@ -2123,7 +1919,9 @@ export class App {
     this.songEditorHasManifest.set(inspected.has_existing_manifest);
     this.songEditorDurationSec.set(inspected.estimated_duration_sec);
     this.songEditorAvailableFiles.set(inspected.available_files);
-    this.songEditorManifest.set(structuredClone(inspected.manifest));
+    const cloned = structuredClone(inspected.manifest);
+    this.songEditorManifest.set(cloned);
+    this.songEditorSavedDigest.set(inspected.has_existing_manifest ? JSON.stringify(cloned) : '');
     this.songEditorAddToSetlist.set(addToSetlistAfterSave);
     this.songEditorError.set(null);
     this.songEditorOpen.set(true);

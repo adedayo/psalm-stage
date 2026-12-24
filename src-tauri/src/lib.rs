@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 
 use psalm_audio_core::analysis::AudioAnalysisResult;
 use psalm_audio_core::engine::{AudioEngine, EngineCommand, EngineSnapshot};
-use psalm_audio_core::library::{LibraryConfig, LibrarySongEntry, SetlistSummary};
+use psalm_audio_core::library::{default_library_root, LibraryConfig, LibrarySongEntry, SetlistSummary};
 use psalm_audio_core::loader::{
+    duplicate_song_bundle as core_duplicate_song_bundle,
     inspect_song_folder as core_inspect_song_folder, load_setlist_manifest, save_setlist_manifest,
     save_song_manifest as core_save_song_manifest, InspectedSongBundle,
 };
@@ -23,18 +24,21 @@ use psalm_audio_core::pad_presets::{
 };
 use psalm_audio_core::percussion::DrumLoopSessionPreset;
 use psalm_audio_core::percussion_kit::{
-    default_loop_sessions_root, default_percussion_kits_root, default_percussion_loops_root,
-    delete_drum_loop_session as core_delete_drum_loop_session,
+    default_custom_instruments_root, default_loop_sessions_root, default_percussion_kits_root,
+    default_percussion_loops_root, delete_drum_loop_session as core_delete_drum_loop_session,
     delete_percussion_loop as core_delete_percussion_loop,
+    delete_saved_instrument_sound as core_delete_saved_instrument_sound,
     export_percussion_loop_bundle as core_export_percussion_loop_bundle,
     generate_studio_percussion_kit as core_generate_studio_percussion_kit,
     import_percussion_sample_pack as core_import_percussion_sample_pack,
     list_drum_loop_sessions as core_list_drum_loop_sessions,
     list_percussion_kits as core_list_percussion_kits,
     list_percussion_loops as core_list_percussion_loops,
+    list_saved_instrument_sounds as core_list_saved_instrument_sounds,
     save_drum_loop_session as core_save_drum_loop_session,
+    save_instrument_sound as core_save_instrument_sound,
     save_percussion_loop as core_save_percussion_loop, ExportLoopBundleRequest,
-    ExportLoopBundleResult, PercussionKitInfo, StudioKitProfile,
+    ExportLoopBundleResult, PercussionKitInfo, SavedInstrumentSound, StudioKitProfile,
 };
 use psalm_audio_core::percussion_patterns::{CustomPercussionPattern, PercussionStyle};
 use psalm_audio_core::routing::{list_output_devices, AudioDeviceInfo};
@@ -262,6 +266,29 @@ fn delete_percussion_loop(id: String) -> Result<Vec<CustomPercussionPattern>, St
 }
 
 #[tauri::command]
+fn list_instrument_sounds() -> Vec<SavedInstrumentSound> {
+    core_list_saved_instrument_sounds(&default_custom_instruments_root())
+}
+
+#[tauri::command]
+async fn save_instrument_sound(
+    sound: SavedInstrumentSound,
+) -> Result<Vec<SavedInstrumentSound>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        core_save_instrument_sound(&default_custom_instruments_root(), sound)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Save instrument sound task failed: {e}"))?
+}
+
+#[tauri::command]
+fn delete_instrument_sound(id: String) -> Result<Vec<SavedInstrumentSound>, String> {
+    core_delete_saved_instrument_sound(&default_custom_instruments_root(), &id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn clone_style_to_custom_pattern(
     style: PercussionStyle,
     id: String,
@@ -338,6 +365,34 @@ async fn save_song_manifest(
     })
     .await
     .map_err(|e| format!("Save manifest task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn duplicate_song_bundle(
+    source_dir: String,
+    new_title: String,
+    manifest: SongManifest,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let wb = Arc::clone(&state.workbench);
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw_root = wb.get_library_config().library_root;
+        let trimmed = raw_root.trim();
+        let lib_root = if trimmed.is_empty() {
+            default_library_root()
+        } else if let Some(rest) = trimmed.strip_prefix("~/") {
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(|home| PathBuf::from(home).join(rest))
+                .unwrap_or_else(|| default_library_root())
+        } else {
+            PathBuf::from(trimmed)
+        };
+        core_duplicate_song_bundle(Path::new(&source_dir), &lib_root, &new_title, &manifest)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Duplicate song bundle task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -749,6 +804,9 @@ pub fn run() {
             list_percussion_loops,
             save_percussion_loop,
             delete_percussion_loop,
+            list_instrument_sounds,
+            save_instrument_sound,
+            delete_instrument_sound,
             clone_style_to_custom_pattern,
             export_percussion_loop_bundle,
             get_midi_bindings,
@@ -757,6 +815,7 @@ pub fn run() {
             set_midi_learn_mode,
             inspect_song_folder,
             save_song_manifest,
+            duplicate_song_bundle,
             generate_section_cues,
             save_setlist_file,
             save_managed_setlist,

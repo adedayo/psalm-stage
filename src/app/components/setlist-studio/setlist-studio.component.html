@@ -566,6 +566,17 @@
               ~{{ formatDuration(totalSetlistDurationSec()) }}
             </span>
           </div>
+          @if (stage.setlistDirty()) {
+            <span hlmBadge variant="outline" data-testid="studio-setlist-unsaved-badge"
+              class="border-amber-500/60 bg-amber-500/15 text-amber-200 text-[10px]">
+              Unsaved changes
+            </span>
+          } @else if (stage.activeSetlistPath()) {
+            <span hlmBadge variant="outline" class="border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-[10px]"
+              [title]="stage.activeSetlistPath() || ''">
+              Saved
+            </span>
+          }
         </div>
 
         <div class="flex flex-wrap items-center gap-1.5">
@@ -582,9 +593,25 @@
           <button hlmBtn variant="outline" size="xs" type="button" (click)="openSetlistFile()">
             Open .json
           </button>
-          <button hlmBtn variant="outline" size="xs" type="button" [disabled]="!hasCurrentSetlistContent()"
-            (click)="saveSetlistFile()">
-            Save .json
+          @if (stage.setlistDirty()) {
+            <button hlmBtn size="xs" type="button"
+              data-testid="studio-save-setlist-btn" [disabled]="!hasCurrentSetlistContent()"
+              (click)="saveSetlistChanges()"
+              class="bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold ring-1 ring-amber-300/60"
+              title="Overwrite the active setlist with no popup (Cmd/Ctrl+S)">
+              Save Changes
+            </button>
+          } @else {
+            <button hlmBtn variant="outline" size="xs" type="button"
+              data-testid="studio-save-setlist-btn" [disabled]="!hasCurrentSetlistContent()"
+              (click)="saveSetlistChanges()"
+              title="Overwrite the active setlist with no popup (Cmd/Ctrl+S)">
+              Saved
+            </button>
+          }
+          <button hlmBtn variant="outline" size="xs" type="button" data-testid="studio-save-as-setlist-btn"
+            [disabled]="!hasCurrentSetlistContent()" (click)="openSaveAsDrawer()">
+            Save As...
           </button>
           <button hlmBtn variant="ghost" size="xs" type="button" [disabled]="!hasCurrentSetlistContent()"
             (click)="clearSetlist()">
@@ -592,6 +619,30 @@
           </button>
         </div>
       </div>
+
+      @if (saveAsOpen()) {
+      <div data-testid="studio-save-as-drawer"
+        class="px-3.5 py-2.5 border-b border-cyan-500/40 bg-cyan-950/20 flex flex-wrap items-center gap-2 text-xs">
+        <label for="studio-save-as-name-input" class="font-semibold text-cyan-200 shrink-0">
+          Duplicate setlist as:
+        </label>
+        <input id="studio-save-as-name-input" type="text" data-testid="studio-save-as-name-input"
+          class="flex-1 min-w-[200px] rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-zinc-100"
+          [ngModel]="saveAsName()" (ngModelChange)="saveAsName.set($event)"
+          (keydown.enter)="saveSetlistAsManaged()" />
+        <button hlmBtn size="xs" type="button" data-testid="studio-save-as-confirm-btn"
+          class="bg-cyan-500 hover:bg-cyan-400 text-zinc-950 font-semibold"
+          (click)="saveSetlistAsManaged()">
+          Save Copy to Setlists
+        </button>
+        <button hlmBtn variant="outline" size="xs" type="button" (click)="saveSetlistAsFile()">
+          Save as .json File...
+        </button>
+        <button hlmBtn variant="ghost" size="xs" type="button" (click)="saveAsOpen.set(false)">
+          Cancel
+        </button>
+      </div>
+      }
 
       @if (newSetlistOpen()) {
       <div data-testid="studio-new-setlist-drawer"
@@ -1177,17 +1228,17 @@
                   <div class="grid grid-cols-1 sm:grid-cols-5 gap-2 pt-2 border-t border-zinc-800/80 text-xs">
                     <!-- Key Transpose -->
                     <div
-                      class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex items-center justify-between gap-1">
-                      <span class="text-[10px] uppercase tracking-wider text-zinc-500">Key</span>
-                      <div class="flex items-center gap-1">
-                        <button type="button" class="h-5 w-5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-mono"
+                      class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex items-center justify-between gap-1 min-w-0">
+                      <span class="text-[10px] uppercase tracking-wider text-zinc-500 shrink-0">Key</span>
+                      <div class="flex items-center gap-0.5 min-w-0">
+                        <button type="button" class="h-5 w-5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-mono shrink-0"
                           (click)="adjustSlotKey(item, -1)">
                           -
                         </button>
                         <select
                           aria-label="Slot Key"
                           data-testid="studio-slot-key-select"
-                          class="rounded bg-zinc-950 border border-zinc-700 px-1.5 py-0.5 font-mono font-semibold text-amber-300"
+                          class="rounded bg-zinc-950 border border-zinc-700 px-1 py-0.5 font-mono font-semibold text-amber-300 min-w-0 max-w-[52px]"
                           [ngModel]="item.effective_key" (ngModelChange)="setSlotTargetKey(item, $event)">
                           @if (item.slot_kind && item.slot_kind !== 'SongBundle') {
                             @for (k of chromaticKeys; track k) {
@@ -1237,9 +1288,9 @@
 
                     <!-- End-of-Song Flow -->
                     <div
-                      class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex items-center justify-between gap-1">
-                      <span class="text-[10px] uppercase tracking-wider text-zinc-500">Flow</span>
-                      <select class="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-200"
+                      class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex items-center justify-between gap-1 min-w-0">
+                      <span class="text-[10px] uppercase tracking-wider text-zinc-500 shrink-0">Flow</span>
+                      <select class="rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5 text-[11px] text-zinc-200 min-w-0 flex-1 max-w-[100px]"
                         [ngModel]="item.transition_mode" (ngModelChange)="setSlotTransitionMode(item, $event)">
                         <option value="AutoPause">AutoPause</option>
                         <option value="AutoAdvance">AutoAdvance</option>
@@ -1250,10 +1301,10 @@
 
                     <!-- Crossfade Duration -->
                     <div
-                      class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex items-center justify-between gap-1">
-                      <span class="text-[10px] uppercase tracking-wider text-zinc-500">Xfade (s)</span>
+                      class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex items-center justify-between gap-1 min-w-0">
+                      <span class="text-[10px] uppercase tracking-wider text-zinc-500 shrink-0">Xfade</span>
                       <input type="number" min="0" max="10" step="0.5"
-                        class="w-14 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-right font-mono text-zinc-100"
+                        class="w-12 rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5 text-right font-mono text-zinc-100"
                         [ngModel]="item.crossfade_sec" (ngModelChange)="setSlotCrossfadeSec(item, $event)" />
                     </div>
 
@@ -1274,21 +1325,20 @@
 
                     <!-- Percussion / Loop Assignment -->
                     <div
-                      class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex flex-wrap items-center justify-between gap-1.5"
-                      [class.sm:col-span-2]="item.slot_kind === 'PercussionGroove'">
-                      <span class="text-[10px] uppercase tracking-wider text-zinc-500">
+                      class="rounded-lg border border-zinc-800 bg-zinc-900/70 px-2 py-1.5 flex flex-wrap items-center gap-1.5 sm:col-span-2 min-w-0">
+                      <span class="text-[10px] uppercase tracking-wider text-zinc-500 shrink-0">
                         {{ item.slot_kind === 'PercussionGroove' ? 'Loop' : 'Perc' }}
                       </span>
                       @if (item.slot_kind === 'PercussionGroove') {
                         <select aria-label="Slot Time Signature" data-testid="slot-time-signature-select"
-                          class="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] font-mono text-zinc-200"
+                          class="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] font-mono text-zinc-200 shrink-0"
                           [ngModel]="slotTimeSignatureValue(item)" (ngModelChange)="setSlotTimeSignature(item, $event)">
                           @for (opt of timeSignatureOptions; track opt.value) {
                             <option [value]="opt.value">{{ opt.label }}</option>
                           }
                         </select>
                       } @else {
-                        <select aria-label="Slot Percussion Mode" class="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-200"
+                        <select aria-label="Slot Percussion Mode" class="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-200 shrink-0"
                           [ngModel]="item.percussion_lock?.mode ?? 'Off'" (ngModelChange)="setSlotPercussionMode(item, $event)">
                           <option value="Off">Off</option>
                           <option value="Layer">Layer</option>
@@ -1298,7 +1348,7 @@
                       <select
                         data-testid="slot-percussion-style-select"
                         aria-label="Slot Percussion Style or Custom Loop"
-                        class="max-w-[160px] rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-200"
+                        class="min-w-0 flex-1 max-w-full rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-200"
                         [ngModel]="slotPercussionGrooveValue(item)"
                         (ngModelChange)="setSlotPercussionGroove(item, $event)">
                         @if (item.percussion_lock?.loop_session_id && !hasSavedSession(item.percussion_lock?.loop_session_id)) {
@@ -1337,13 +1387,11 @@
                           }
                         </optgroup>
                       </select>
-                      @if (item.slot_kind === 'PercussionGroove') {
-                        <button hlmBtn variant="outline" size="xs" type="button" data-testid="slot-edit-loop-btn"
-                          class="border-violet-500/40 text-violet-200 hover:bg-violet-500/15"
-                          (click)="$event.stopPropagation(); openInLoopStudio.emit(item.slot)">
-                          Edit Loop
-                        </button>
-                      }
+                      <button hlmBtn variant="outline" size="xs" type="button" data-testid="slot-edit-loop-btn"
+                        class="border-violet-500/40 text-violet-200 hover:bg-violet-500/15"
+                        (click)="$event.stopPropagation(); openInLoopStudio.emit(item.slot)">
+                        Edit Loop
+                      </button>
                     </div>
 
                     <!-- Pad Bridge & Preset Lock Status -->

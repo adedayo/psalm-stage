@@ -1,4 +1,4 @@
-import { Injectable, OnDestroy, signal } from '@angular/core';
+import { Injectable, OnDestroy, computed, signal } from '@angular/core';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
@@ -35,6 +35,7 @@ import {
   type PercussionMode,
   type PercussionStyle,
   type RawMidiEvent,
+  type SavedInstrumentSound,
   type SectionCueOptions,
   type SectionCuePlacement,
   type SectionCueTimingOverride,
@@ -52,6 +53,12 @@ import {
   buildPercussionLockFromSession,
   serializeSetlistManifest,
 } from '../models/setlist.helpers';
+
+export interface LoopStudioTransportBridge {
+  togglePlay: () => void;
+  setBpm: (bpm: number) => void;
+  adjustBpm: (delta: number) => void;
+}
 
 export function canonicalizeSourceRef(kind: 'youtube' | 'local_file', raw: string): string {
   const trimmed = raw.trim();
@@ -459,6 +466,34 @@ function loadInitialPreviewSnapshot(): EngineSnapshot {
 
 export const PREVIEW_LOOPS_STORAGE_KEY = 'psalm-stage.preview-loops.v1';
 export const PREVIEW_SESSIONS_STORAGE_KEY = 'psalm-stage.preview-sessions.v1';
+export const PREVIEW_INSTRUMENT_SOUNDS_STORAGE_KEY = 'psalm-stage.preview-instrument-sounds.v1';
+
+function loadPreviewInstrumentSounds(): SavedInstrumentSound[] {
+  if (
+    typeof window === 'undefined' ||
+    '__TAURI_INTERNALS__' in window ||
+    !window.localStorage
+  ) {
+    return [];
+  }
+  try {
+    const raw = window.localStorage.getItem(PREVIEW_INSTRUMENT_SOUNDS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as SavedInstrumentSound[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistPreviewInstrumentSounds(sounds: SavedInstrumentSound[]): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(PREVIEW_INSTRUMENT_SOUNDS_STORAGE_KEY, JSON.stringify(sounds));
+  } catch {
+    // Ignore quota errors gracefully.
+  }
+}
 
 function loadPreviewCustomLoops(): CustomPercussionPattern[] {
   if (
@@ -564,6 +599,20 @@ export class PsalmStageService implements OnDestroy {
   readonly libraryScanning = signal<boolean>(false);
   readonly managedSetlists = signal<SetlistSummary[]>([]);
   readonly activeSetlistPath = signal<string | null>(null);
+  readonly savedSetlistDigest = signal<string>('');
+  readonly loopStudioDirty = signal<boolean>(false);
+  readonly loopStudioBpm = signal<number>(120);
+  readonly loopStudioTransport = signal<LoopStudioTransportBridge | null>(null);
+  readonly workbenchDirty = signal<boolean>(false);
+  readonly setlistDirty = computed<boolean>(() => {
+    const cur = this.snapshot();
+    const digest = this.computeSetlistDigest(cur);
+    const baseline = this.savedSetlistDigest();
+    if (!baseline) {
+      return cur.setlist_items.length > 0 || cur.setlist_sections.length > 0;
+    }
+    return digest !== baseline;
+  });
   readonly aiHarnessInfo = signal<AiHarnessInfo | null>(
     typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
       ? null
@@ -595,6 +644,7 @@ export class PsalmStageService implements OnDestroy {
   readonly percussionKits = signal<PercussionKitInfo[]>([]);
   readonly percussionLoops = signal<CustomPercussionPattern[]>(loadPreviewCustomLoops());
   readonly drumLoopSessions = signal<DrumLoopSessionPreset[]>(loadPreviewDrumLoopSessions());
+  readonly savedInstrumentSounds = signal<SavedInstrumentSound[]>(loadPreviewInstrumentSounds());
 
   // Optional Import & Stem Separation Workbench state
   readonly workbenchConfig = signal<WorkbenchConfig>({
@@ -697,6 +747,7 @@ export class PsalmStageService implements OnDestroy {
   }
 
   constructor() {
+    this.markSetlistSaved();
     if (this.isTauriRuntime()) {
       void this.initTauriBridge();
     }
@@ -704,6 +755,14 @@ export class PsalmStageService implements OnDestroy {
     setTimeout(() => {
       void this.checkForUpdates();
     }, 2500);
+  }
+
+  computeSetlistDigest(snap: EngineSnapshot): string {
+    return JSON.stringify(serializeSetlistManifest(snap));
+  }
+
+  markSetlistSaved(snapOverride?: EngineSnapshot): void {
+    this.savedSetlistDigest.set(this.computeSetlistDigest(snapOverride ?? this.snapshot()));
   }
 
   isNewerVersion(current: string, target: string): boolean {
@@ -791,6 +850,7 @@ export class PsalmStageService implements OnDestroy {
       ]);
 
       this.snapshot.set(snap);
+      this.markSetlistSaved(snap);
       this.applyAudioDevices(devices, false);
       this.midiPorts.set(ports);
       this.connectedMidiPort.set(connected);
@@ -853,6 +913,13 @@ export class PsalmStageService implements OnDestroy {
       void this.loadPercussionKits();
       void this.loadPercussionLoops();
       void this.loadDrumLoopSessions();
+      void this.loadInstrumentSounds().then((sounds) => {
+        for (const snd of sounds) {
+          if (snd.is_default_for_instrument) {
+            void this.applySavedInstrumentSound(snd);
+          }
+        }
+      });
     } catch (err) {
       this.statusMessage.set(`Audio bridge error: ${String(err)}`);
     }
@@ -977,6 +1044,24 @@ export class PsalmStageService implements OnDestroy {
     reloadIfActive: boolean,
   ): Promise<boolean> {
     if (!this.isTauriRuntime()) {
+      this.libraryEntries.update((entries) =>
+        entries.map((entry) =>
+          entry.dir === dir
+            ? {
+                ...entry,
+                status: 'Ready',
+                song_id: manifest.id,
+                title: manifest.title,
+                artist: manifest.artist,
+                original_key: manifest.original_key,
+                bpm: manifest.bpm,
+                time_signature: [...manifest.time_signature] as [number, number],
+                section_names: manifest.sections.map((s) => s.name),
+                stem_names: Object.keys(manifest.stems),
+              }
+            : entry,
+        ),
+      );
       this.statusMessage.set(`Preview saved manifest for ${manifest.title}`);
       return true;
     }
@@ -987,6 +1072,65 @@ export class PsalmStageService implements OnDestroy {
     } catch (err) {
       this.statusMessage.set(`Save manifest error: ${String(err)}`);
       return false;
+    }
+  }
+
+  async duplicateSongBundle(
+    sourceDir: string,
+    newTitle: string,
+    manifest: SongManifest,
+  ): Promise<string | null> {
+    const trimmedTitle = newTitle.trim();
+    if (!trimmedTitle) {
+      this.statusMessage.set('Enter a title for the duplicated song arrangement.');
+      return null;
+    }
+    if (!this.isTauriRuntime()) {
+      const baseSlug =
+        trimmedTitle
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '') || 'song-arrangement';
+      const existingDirs = new Set(this.libraryEntries().map((e) => e.dir));
+      let uniqueSlug = baseSlug;
+      let destDir = `/library/${uniqueSlug}`;
+      let suffix = 2;
+      while (existingDirs.has(destDir)) {
+        uniqueSlug = `${baseSlug}-${suffix++}`;
+        destDir = `/library/${uniqueSlug}`;
+      }
+      const sourceEntry = this.libraryEntries().find((e) => e.dir === sourceDir);
+      const newEntry: LibrarySongEntry = {
+        dir: destDir,
+        status: 'Ready',
+        song_id: uniqueSlug,
+        title: trimmedTitle,
+        artist: manifest.artist,
+        original_key: manifest.original_key,
+        bpm: manifest.bpm,
+        time_signature: [...manifest.time_signature] as [number, number],
+        estimated_duration_sec: sourceEntry?.estimated_duration_sec ?? 240,
+        section_names: manifest.sections.map((s) => s.name),
+        stem_names: Object.keys(manifest.stems),
+        has_cues: Object.keys(manifest.stems).some((k) => k.toLowerCase().includes('cue')),
+        missing_files: [],
+      };
+      this.libraryEntries.update((list) => [...list, newEntry]);
+      this.statusMessage.set(`Duplicated arrangement as "${trimmedTitle}"`);
+      return destDir;
+    }
+    try {
+      const newDir = await invoke<string>('duplicate_song_bundle', {
+        sourceDir,
+        newTitle: trimmedTitle,
+        manifest,
+      });
+      await this.refreshLibrary();
+      this.statusMessage.set(`Duplicated arrangement as "${trimmedTitle}"`);
+      return newDir;
+    } catch (err) {
+      this.statusMessage.set(`Duplicate song error: ${String(err)}`);
+      return null;
     }
   }
 
@@ -1116,12 +1260,14 @@ export class PsalmStageService implements OnDestroy {
   async saveSetlistToDisk(path: string, setlist: SetlistManifest): Promise<boolean> {
     if (!this.isTauriRuntime()) {
       this.activeSetlistPath.set(path);
+      this.markSetlistSaved();
       this.statusMessage.set(`Saved setlist "${setlist.name}"`);
       return true;
     }
     try {
       await invoke('save_setlist_file', { path, setlist });
       this.activeSetlistPath.set(path);
+      this.markSetlistSaved();
       this.statusMessage.set(`Saved setlist "${setlist.name}"`);
       void this.refreshManagedSetlists();
       return true;
@@ -1158,6 +1304,7 @@ export class PsalmStageService implements OnDestroy {
         ...list.filter((s) => s.path !== resolvedPath),
       ]);
       this.activeSetlistPath.set(resolvedPath);
+      this.markSetlistSaved();
       this.statusMessage.set(`Saved setlist "${setlist.name}"`);
       return resolvedPath;
     }
@@ -1167,6 +1314,7 @@ export class PsalmStageService implements OnDestroy {
         path: targetPath ?? null,
       });
       this.activeSetlistPath.set(savedPath);
+      this.markSetlistSaved();
       this.statusMessage.set(`Saved setlist "${setlist.name}"`);
       await this.refreshManagedSetlists();
       return savedPath;
@@ -1174,6 +1322,71 @@ export class PsalmStageService implements OnDestroy {
       this.statusMessage.set(`Save setlist error: ${String(err)}`);
       return null;
     }
+  }
+
+  /**
+   * Saves the active setlist in place with zero dialog popups.
+   * Overwrites `activeSetlistPath` if it exists; otherwise saves directly to Managed Setlists.
+   */
+  async saveCurrentSetlistChanges(): Promise<boolean> {
+    const manifest = serializeSetlistManifest(this.snapshot());
+    const existingPath = this.activeSetlistPath();
+    if (existingPath) {
+      return this.saveSetlistToDisk(existingPath, manifest);
+    }
+    const savedPath = await this.saveManagedSetlist(manifest, null);
+    return Boolean(savedPath);
+  }
+
+  /**
+   * Saves a duplicate copy of the active setlist under a new name in Managed Setlists
+   * without overwriting the previously active file.
+   */
+  async saveCurrentSetlistAsManaged(newName: string): Promise<boolean> {
+    const cleanName = newName.trim();
+    if (!cleanName) {
+      this.statusMessage.set('Enter a name for the setlist copy.');
+      return false;
+    }
+    const slug =
+      cleanName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'sunday-set';
+    await this.sendCommand({ type: 'SetSetlistName', payload: cleanName });
+    const manifest: SetlistManifest = {
+      ...serializeSetlistManifest(this.snapshot()),
+      id: slug,
+      name: cleanName,
+    };
+    if (this.isTauriRuntime()) {
+      const savedPath = await this.saveManagedSetlist(manifest, null);
+      return Boolean(savedPath);
+    }
+    const root = this.libraryConfig().setlists_root || '~/Music/PsalmStage/Setlists';
+    let targetPath = `${root}/${slug}.json`;
+    const taken = new Set(this.managedSetlists().map((s) => s.path));
+    if (taken.has(targetPath)) {
+      let suffix = 2;
+      while (taken.has(`${root}/${slug}-${suffix}.json`)) suffix++;
+      targetPath = `${root}/${slug}-${suffix}.json`;
+    }
+    const savedPath = await this.saveManagedSetlist(manifest, targetPath);
+    return Boolean(savedPath);
+  }
+
+  /**
+   * Opens the native OS Save dialog to save a duplicate setlist JSON to any chosen location.
+   */
+  async saveCurrentSetlistAsFile(newName?: string): Promise<boolean> {
+    const cleanName = newName?.trim();
+    if (cleanName) {
+      await this.sendCommand({ type: 'SetSetlistName', payload: cleanName });
+    }
+    const manifest = serializeSetlistManifest(this.snapshot());
+    const picked = await this.pickSaveSetlistFile(`${manifest.id}.json`);
+    if (!picked) return false;
+    return this.saveSetlistToDisk(picked, manifest);
   }
 
   async createNewSetlist(options: {
@@ -1222,6 +1435,7 @@ export class PsalmStageService implements OnDestroy {
     };
     await this.sendCommand({ type: 'LoadSetlist', payload: freshManifest });
     this.activeSetlistPath.set(null);
+    this.markSetlistSaved();
     this.dismissExternalSyncNotice();
     const sectionNote =
       starterSections.length > 0 ? ` with ${starterSections.length} service sections` : '';
@@ -1622,6 +1836,101 @@ export class PsalmStageService implements OnDestroy {
       this.statusMessage.set(`Delete percussion loop error: ${String(err)}`);
       return this.percussionLoops();
     }
+  }
+
+  async loadInstrumentSounds(): Promise<SavedInstrumentSound[]> {
+    if (!this.isTauriRuntime()) {
+      return this.savedInstrumentSounds();
+    }
+    try {
+      const sounds = await invoke<SavedInstrumentSound[]>('list_instrument_sounds');
+      this.savedInstrumentSounds.set(sounds);
+      return sounds;
+    } catch (err) {
+      this.statusMessage.set(`Load instrument sounds error: ${String(err)}`);
+      return this.savedInstrumentSounds();
+    }
+  }
+
+  async saveInstrumentSound(sound: SavedInstrumentSound): Promise<SavedInstrumentSound[]> {
+    if (!this.isTauriRuntime()) {
+      const id =
+        sound.id.trim() ||
+        sound.name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '') ||
+        'custom-sound';
+      const saved: SavedInstrumentSound = {
+        ...sound,
+        id,
+        rendered_wav_path:
+          sound.rendered_wav_path || `~/Music/PsalmStage/CustomInstruments/${id}.wav`,
+        shaper: { ...sound.shaper },
+      };
+      this.savedInstrumentSounds.update((list) => {
+        const updated = list
+          .filter((item) => item.id !== id)
+          .map((item) =>
+            saved.is_default_for_instrument && item.instrument === saved.instrument
+              ? { ...item, is_default_for_instrument: false }
+              : item,
+          );
+        const next = [...updated, saved].sort((a, b) => a.name.localeCompare(b.name));
+        persistPreviewInstrumentSounds(next);
+        return next;
+      });
+      return this.savedInstrumentSounds();
+    }
+    try {
+      const next = await invoke<SavedInstrumentSound[]>('save_instrument_sound', { sound });
+      this.savedInstrumentSounds.set(next);
+      return next;
+    } catch (err) {
+      this.statusMessage.set(`Save instrument sound error: ${String(err)}`);
+      return this.savedInstrumentSounds();
+    }
+  }
+
+  async deleteInstrumentSound(id: string): Promise<SavedInstrumentSound[]> {
+    if (!this.isTauriRuntime()) {
+      this.savedInstrumentSounds.update((list) => {
+        const next = list.filter((s) => s.id !== id);
+        persistPreviewInstrumentSounds(next);
+        return next;
+      });
+      return this.savedInstrumentSounds();
+    }
+    try {
+      const next = await invoke<SavedInstrumentSound[]>('delete_instrument_sound', { id });
+      this.savedInstrumentSounds.set(next);
+      return next;
+    } catch (err) {
+      this.statusMessage.set(`Delete instrument sound error: ${String(err)}`);
+      return this.savedInstrumentSounds();
+    }
+  }
+
+  async applySavedInstrumentSound(sound: SavedInstrumentSound): Promise<void> {
+    await this.sendCommand({
+      type: 'LoadPercussionInstrumentSample',
+      payload: {
+        instrument: sound.instrument,
+        path: sound.source_sample_path ?? null,
+      },
+    });
+    await this.sendCommand({
+      type: 'SetPercussionChannel',
+      payload: {
+        instrument: sound.instrument,
+        pan: sound.pan,
+        tune_semitones: sound.tune_semitones,
+        follow_song_key: sound.follow_song_key,
+        shaper: { ...sound.shaper },
+        sound_preset_id: sound.id,
+        sound_preset_name: sound.name,
+      },
+    });
   }
 
   async cloneStyleToCustomPattern(
@@ -3348,6 +3657,18 @@ export class PsalmStageService implements OnDestroy {
                       command.payload.follow_song_key !== null
                         ? command.payload.follow_song_key
                         : Boolean(ch.follow_song_key),
+                    shaper:
+                      command.payload.shaper !== undefined && command.payload.shaper !== null
+                        ? { ...command.payload.shaper }
+                        : ch.shaper,
+                    sound_preset_id:
+                      command.payload.sound_preset_id !== undefined
+                        ? command.payload.sound_preset_id
+                        : ch.sound_preset_id,
+                    sound_preset_name:
+                      command.payload.sound_preset_name !== undefined
+                        ? command.payload.sound_preset_name
+                        : ch.sound_preset_name,
                   }
                 : ch,
             ),
@@ -3382,18 +3703,23 @@ export class PsalmStageService implements OnDestroy {
               idx === command.payload ? { ...it, percussion_lock: null } : it,
             ),
           };
-        case 'StartPercussionAudition':
+        case 'StartPercussionAudition': {
+          const audBpb = Math.max(
+            2,
+            Math.min(16, Math.round(command.payload.beats_per_bar || 4)),
+          );
           return {
             ...cur,
             is_playing: false,
             percussion_audition_playing: true,
             percussion_audition_bpm: Math.max(40, Math.min(240, command.payload.bpm)),
-            percussion_audition_bpb: Math.max(
-              2,
-              Math.min(16, Math.round(command.payload.beats_per_bar || 4)),
-            ),
+            percussion_audition_bpb: audBpb,
+            current_bar: 1,
+            current_beat: 1,
+            beats_per_bar: audBpb,
             percussion_current_step: 0,
           };
+        }
         case 'StopPercussionAudition':
           return {
             ...cur,

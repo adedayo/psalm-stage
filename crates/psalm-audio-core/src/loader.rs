@@ -302,6 +302,82 @@ pub fn save_song_manifest(dir: &Path, manifest: &SongManifest) -> Result<()> {
     Ok(())
 }
 
+/// Duplicates an existing song bundle directory into `library_root` under a unique slug derived
+/// from `new_title`. Stem/audio files are hard-linked when possible (falling back to copying) and
+/// `manifest.json` is written with the updated title and id.
+pub fn duplicate_song_bundle(
+    source_dir: &Path,
+    library_root: &Path,
+    new_title: &str,
+    manifest: &SongManifest,
+) -> Result<String> {
+    let trimmed_title = new_title.trim();
+    if trimmed_title.is_empty() {
+        return Err(AudioCoreError::Manifest(
+            "New song title cannot be empty".into(),
+        ));
+    }
+    if !source_dir.is_dir() {
+        return Err(AudioCoreError::Manifest(format!(
+            "Source song folder does not exist: {}",
+            source_dir.display()
+        )));
+    }
+    std::fs::create_dir_all(library_root)?;
+
+    let mut base_slug = String::new();
+    let mut prev_dash = false;
+    for ch in trimmed_title.chars() {
+        if ch.is_ascii_alphanumeric() {
+            base_slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !base_slug.is_empty() {
+            base_slug.push('-');
+            prev_dash = true;
+        }
+    }
+    let base_slug = base_slug.trim_matches('-').to_string();
+    let base_slug = if base_slug.is_empty() {
+        "song-arrangement".to_string()
+    } else {
+        base_slug
+    };
+
+    let mut unique_slug = base_slug.clone();
+    let mut dest_dir = library_root.join(&unique_slug);
+    let mut suffix = 2usize;
+    while dest_dir.exists() {
+        unique_slug = format!("{base_slug}-{suffix}");
+        dest_dir = library_root.join(&unique_slug);
+        suffix += 1;
+    }
+
+    std::fs::create_dir_all(&dest_dir)?;
+
+    for entry in std::fs::read_dir(source_dir)? {
+        let entry = entry?;
+        let src_path = entry.path();
+        if !src_path.is_file() {
+            continue;
+        }
+        let file_name = entry.file_name();
+        if file_name.to_string_lossy().eq_ignore_ascii_case("manifest.json") {
+            continue;
+        }
+        let dst_path = dest_dir.join(&file_name);
+        if std::fs::hard_link(&src_path, &dst_path).is_err() {
+            std::fs::copy(&src_path, &dst_path)?;
+        }
+    }
+
+    let mut updated_manifest = manifest.clone();
+    updated_manifest.id = unique_slug;
+    updated_manifest.title = trimmed_title.to_string();
+    save_song_manifest(&dest_dir, &updated_manifest)?;
+
+    Ok(dest_dir.to_string_lossy().to_string())
+}
+
 pub fn save_setlist_manifest(path: &Path, setlist: &SetlistManifest) -> Result<()> {
     setlist.validate()?;
     if let Some(parent) = path.parent() {
@@ -868,5 +944,48 @@ mod tests {
         assert!(save_song_manifest(&dir, &invalid).is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_duplicate_song_bundle_copies_stems_updates_manifest_and_handles_collisions() {
+        let root = std::env::temp_dir().join(format!(
+            "psalm_stage_dup_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let src_dir = root.join("original");
+        let lib_dir = root.join("library");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&lib_dir).unwrap();
+
+        write_test_wav(&src_dir.join("Drums.wav"), 48000, 48000);
+        write_test_wav(&src_dir.join("Keys.wav"), 48000, 48000);
+        let inspected = inspect_song_folder(&src_dir).expect("inspect source");
+        save_song_manifest(&src_dir, &inspected.manifest).expect("save original manifest");
+
+        let mut alt_manifest = inspected.manifest.clone();
+        alt_manifest.bpm = 132.0;
+        let dup1 = duplicate_song_bundle(&src_dir, &lib_dir, "Sunday Short Mix", &alt_manifest)
+            .expect("first duplicate");
+        let dup1_path = Path::new(&dup1);
+        assert_eq!(dup1_path.file_name().unwrap().to_string_lossy(), "sunday-short-mix");
+        assert!(dup1_path.join("Drums.wav").is_file());
+        assert!(dup1_path.join("Keys.wav").is_file());
+        let dup1_inspected = inspect_song_folder(dup1_path).expect("inspect dup1");
+        assert_eq!(dup1_inspected.manifest.id, "sunday-short-mix");
+        assert_eq!(dup1_inspected.manifest.title, "Sunday Short Mix");
+        assert!((dup1_inspected.manifest.bpm - 132.0).abs() < 0.01);
+
+        let dup2 = duplicate_song_bundle(&src_dir, &lib_dir, "Sunday Short Mix", &alt_manifest)
+            .expect("second duplicate with collision suffix");
+        let dup2_path = Path::new(&dup2);
+        assert_eq!(dup2_path.file_name().unwrap().to_string_lossy(), "sunday-short-mix-2");
+        let dup2_inspected = inspect_song_folder(dup2_path).expect("inspect dup2");
+        assert_eq!(dup2_inspected.manifest.id, "sunday-short-mix-2");
+
+        // Reject empty title
+        assert!(duplicate_song_bundle(&src_dir, &lib_dir, "   ", &alt_manifest).is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
