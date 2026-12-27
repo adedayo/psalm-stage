@@ -5,6 +5,7 @@ import {
   EventEmitter,
   HostListener,
   OnDestroy,
+  OnInit,
   Output,
   computed,
   effect,
@@ -39,6 +40,7 @@ import {
   type PercussionStyle,
   type SavedInstrumentSound,
   type SetlistItemSnapshot,
+  type SoundLayerSpec,
   type StudioKitProfile,
 } from '../../models/engine.models';
 import { buildPercussionLockFromSession } from '../../models/setlist.helpers';
@@ -67,6 +69,22 @@ import {
 import { CHROMATIC_KEYS, PsalmStageService } from '../../services/psalm-stage.service';
 
 export type BarViewScope = 'all' | 0 | 1 | 2 | 3;
+
+export interface VisibleStepColumn {
+  bar: number;
+  localStep: number;
+  globalStep: number;
+  beatStart: boolean;
+  majorBeatStart: boolean;
+  beatNumber: number | null;
+  barStart: boolean;
+  beatGroupIndex: number;
+}
+
+export interface VisibleBarColumnGroup {
+  bar: number;
+  columns: VisibleStepColumn[];
+}
 export type LoopAttachTab = 'songs' | 'setlist' | 'new-slot';
 export type LoopAttachMode = 'smart' | 'Layer' | 'PercussionOnly';
 
@@ -189,7 +207,7 @@ function deriveDynamicSectionsFromGroove(
   templateUrl: './loop-studio.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class LoopStudioComponent implements OnDestroy {
+export class LoopStudioComponent implements OnInit, OnDestroy {
   readonly targetSetlistSlot = input<number | null>(null);
   @Output() readonly goToStage = new EventEmitter<void>();
   @Output() readonly returnToSetlistStudio = new EventEmitter<void>();
@@ -215,6 +233,7 @@ export class LoopStudioComponent implements OnDestroy {
 
   // Sidebar Library state
   protected readonly librarySidebarOpen = signal<boolean>(true);
+  private sidebarAutoCollapsedForAllBars = false;
   protected readonly libraryTab = signal<'my' | 'starters'>('my');
   protected readonly librarySearch = signal<string>('');
   protected readonly confirmDeleteLoopKey = signal<string | null>(null);
@@ -233,6 +252,18 @@ export class LoopStudioComponent implements OnDestroy {
   protected readonly instSoundSaveAsName = signal<string>('');
   protected readonly instSoundConfirmDelete = signal<boolean>(false);
   protected readonly instSoundStatus = signal<string | null>(null);
+  protected readonly instSoundLayers = signal<SoundLayerSpec[]>([]);
+  protected readonly instSoundKitVariant = signal<HitVariant>('Standard');
+
+  // Sound Packs Drawer state
+  protected readonly soundPacksOpen = signal<boolean>(false);
+  protected readonly soundPacksTab = signal<'export' | 'import'>('export');
+  protected readonly soundPackName = signal<string>('My Worship Sound Pack');
+  protected readonly soundPackAuthor = signal<string>('');
+  protected readonly soundPackDescription = signal<string>('');
+  protected readonly soundPackSelectedIds = signal<string[]>([]);
+  protected readonly soundPackImportCreateKit = signal<boolean>(true);
+  protected readonly soundPackStatus = signal<string | null>(null);
 
   // Save As & Attach to Setlist panels
   protected readonly saveAsOpen = signal<boolean>(false);
@@ -262,6 +293,29 @@ export class LoopStudioComponent implements OnDestroy {
   protected readonly loadedLoopId = signal<string | null>(null);
   protected readonly loadedLegacyLoopId = signal<string | null>(null);
   protected readonly savedLoopDigest = signal<string>('');
+
+  // Loop Studio Undo / Redo history (Cmd/Ctrl+Z & Cmd/Ctrl+Shift+Z)
+  private readonly loopUndoStack = signal<
+    Array<{
+      draft: CustomPercussionPattern;
+      sessionSections: LoopSectionDef[];
+      activeSectionId: string;
+      rackInstruments: PercussionInstrument[];
+      auditionBpm: number;
+    }>
+  >([]);
+  private readonly loopRedoStack = signal<
+    Array<{
+      draft: CustomPercussionPattern;
+      sessionSections: LoopSectionDef[];
+      activeSectionId: string;
+      rackInstruments: PercussionInstrument[];
+      auditionBpm: number;
+    }>
+  >([]);
+  private suppressLoopUndo = false;
+  protected readonly canUndoLoop = computed<boolean>(() => this.loopUndoStack().length > 0);
+  protected readonly canRedoLoop = computed<boolean>(() => this.loopRedoStack().length > 0);
 
   protected readonly draft = signal<CustomPercussionPattern>({
     id: 'sunday-multi-bar-groove',
@@ -363,6 +417,8 @@ export class LoopStudioComponent implements OnDestroy {
   private initializedFromEngine = false;
   private loadedTargetSlot: number | null = null;
   private originalTargetSlotLock: PercussionLockConfig | null | undefined = undefined;
+  private targetSlotInitialLoopDigest: string | null = null;
+  private loadedSessionDefaultBpm: number | null = null;
 
   protected readonly mySavedLoops = computed<UnifiedSavedLoopItem[]>(() => {
     const q = this.librarySearch().trim().toLowerCase();
@@ -485,8 +541,42 @@ export class LoopStudioComponent implements OnDestroy {
           const activeId = s.active_loop_section_id ?? clonedSecs[0]?.id ?? 'groove';
           this.activeSectionId.set(activeId);
           const activeSec = clonedSecs.find((sec) => sec.id === activeId) ?? clonedSecs[0];
+          const activeSlotLock =
+            s.active_setlist_slot !== null
+              ? s.setlist_items[s.active_setlist_slot]?.percussion_lock ?? null
+              : null;
+          const resolvedId = this.resolveExistingSessionId(
+            s.active_loop_session_id ?? activeSlotLock?.loop_session_id,
+            s.active_loop_session_name ??
+              activeSlotLock?.loop_session_name ??
+              activeSec?.custom_pattern?.name,
+          );
+          const matchedSession = resolvedId
+            ? this.stage.drumLoopSessions().find((ds) => ds.id === resolvedId) ?? null
+            : null;
+          this.loadedLoopId.set(resolvedId);
+          this.loadedLegacyLoopId.set(null);
+          this.activeSessionId.set(resolvedId ?? '');
+          if (matchedSession) {
+            this.loadedSessionDefaultBpm = matchedSession.bpm;
+            this.followSetlistBpm.set(false);
+            this.auditionBpm.set(
+              Math.max(40, Math.min(240, Math.round(matchedSession.bpm || 120))),
+            );
+          }
           if (activeSec?.custom_pattern) {
-            this.draft.set(normalizePattern(cloneCustomPattern(activeSec.custom_pattern)));
+            const nextName =
+              matchedSession?.name ??
+              s.active_loop_session_name ??
+              activeSlotLock?.loop_session_name ??
+              activeSec.custom_pattern.name;
+            this.draft.set(
+              normalizePattern({
+                ...cloneCustomPattern(activeSec.custom_pattern),
+                id: resolvedId ?? activeSec.custom_pattern.id,
+                name: nextName,
+              }),
+            );
           }
           this.syncRackFromSections(clonedSecs);
           this.markLoopSaved();
@@ -514,17 +604,196 @@ export class LoopStudioComponent implements OnDestroy {
     });
   }
 
+  ngOnInit(): void {
+    void this.stage.sendCommand({ type: 'SetStudioStereoMonitor', payload: true });
+  }
+
   ngOnDestroy(): void {
+    void this.stage.sendCommand({ type: 'SetStudioStereoMonitor', payload: false });
     this.stage.loopStudioTransport.set(null);
     this.stage.loopStudioDirty.set(false);
   }
 
   @HostListener('window:keydown', ['$event'])
   protected onLoopStudioKeydown(ev: KeyboardEvent): void {
+    // 1. Escape dismisses any open drawer/dialog even while focused inside an input
+    if (ev.key === 'Escape') {
+      if (this.newLoopDrawerOpen()) {
+        ev.preventDefault();
+        this.dismissNewLoopDrawer();
+        return;
+      }
+      if (this.instSoundSaveAsOpen()) {
+        ev.preventDefault();
+        this.instSoundSaveAsOpen.set(false);
+        return;
+      }
+      if (this.instSoundConfirmDelete()) {
+        ev.preventDefault();
+        this.instSoundConfirmDelete.set(false);
+        return;
+      }
+      if (this.saveAsOpen()) {
+        ev.preventDefault();
+        this.saveAsOpen.set(false);
+        return;
+      }
+      if (this.soundPacksOpen()) {
+        ev.preventDefault();
+        this.soundPacksOpen.set(false);
+        return;
+      }
+      if (this.attachPanelOpen()) {
+        ev.preventDefault();
+        this.attachPanelOpen.set(false);
+        return;
+      }
+      if (this.paletteDrawerOpen()) {
+        ev.preventDefault();
+        this.paletteDrawerOpen.set(false);
+        return;
+      }
+    }
+
     if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 's') {
       ev.preventDefault();
       void this.onSaveChanges();
+      return;
     }
+
+    // 2. Undo / Redo (do not hijack native undo inside text inputs)
+    const targetEl = ev.target as HTMLElement | null;
+    const isTextField =
+      targetEl?.tagName === 'INPUT' ||
+      targetEl?.tagName === 'TEXTAREA' ||
+      Boolean(targetEl?.isContentEditable);
+    if (!isTextField && (ev.metaKey || ev.ctrlKey)) {
+      const k = ev.key.toLowerCase();
+      if (k === 'z' && !ev.shiftKey) {
+        ev.preventDefault();
+        this.onUndoLoop();
+        return;
+      }
+      if ((k === 'z' && ev.shiftKey) || (ev.ctrlKey && k === 'y')) {
+        ev.preventDefault();
+        this.onRedoLoop();
+        return;
+      }
+    }
+  }
+
+  @HostListener('document:mousedown', ['$event'])
+  protected onLoopStudioOutsideClick(ev: MouseEvent): void {
+    const target = ev.target;
+    if (!(target instanceof Element)) return;
+    if (
+      this.newLoopDrawerOpen() &&
+      !target.closest('#loop-studio-new-loop-drawer') &&
+      !target.closest('[data-testid="loop-new-blank-btn"]')
+    ) {
+      this.dismissNewLoopDrawer();
+    }
+    if (
+      this.saveAsOpen() &&
+      !target.closest('[data-testid="loop-save-as-drawer"]') &&
+      !target.closest('[data-testid="loop-studio-save-as-btn"]')
+    ) {
+      this.saveAsOpen.set(false);
+    }
+    if (
+      this.soundPacksOpen() &&
+      !target.closest('[data-testid="loop-sound-packs-drawer"]') &&
+      !target.closest('[data-testid="loop-studio-sound-packs-btn"]')
+    ) {
+      this.soundPacksOpen.set(false);
+    }
+    if (
+      this.attachPanelOpen() &&
+      !target.closest('[data-testid="loop-attach-panel"]') &&
+      !target.closest('[data-testid="loop-attach-menu-btn"]')
+    ) {
+      this.attachPanelOpen.set(false);
+    }
+  }
+
+  private captureLoopSnapshot() {
+    return {
+      draft: cloneCustomPattern(this.draft()),
+      sessionSections: this.sessionSections().map((sec) => ({
+        ...sec,
+        muted_instruments: [...(sec.muted_instruments ?? [])],
+        custom_pattern: sec.custom_pattern ? cloneCustomPattern(sec.custom_pattern) : null,
+      })),
+      activeSectionId: this.activeSectionId(),
+      rackInstruments: [...this.rackInstruments()],
+      auditionBpm: this.auditionBpm(),
+    };
+  }
+
+  private pushLoopUndo(): void {
+    if (this.suppressLoopUndo || !this.initializedFromEngine) return;
+    const snap = this.captureLoopSnapshot();
+    this.loopUndoStack.update((s) => [...s.slice(-39), snap]);
+    this.loopRedoStack.set([]);
+  }
+
+  private clearLoopHistory(): void {
+    this.loopUndoStack.set([]);
+    this.loopRedoStack.set([]);
+  }
+
+  private restoreLoopSnapshot(snap: {
+    draft: CustomPercussionPattern;
+    sessionSections: LoopSectionDef[];
+    activeSectionId: string;
+    rackInstruments: PercussionInstrument[];
+    auditionBpm: number;
+  }): void {
+    this.suppressLoopUndo = true;
+    try {
+      const normalized = normalizePattern(cloneCustomPattern(snap.draft));
+      this.draft.set(normalized);
+      this.sessionSections.set(
+        snap.sessionSections.map((sec) => ({
+          ...sec,
+          muted_instruments: [...(sec.muted_instruments ?? [])],
+          custom_pattern: sec.custom_pattern ? cloneCustomPattern(sec.custom_pattern) : null,
+        })),
+      );
+      this.activeSectionId.set(snap.activeSectionId);
+      this.rackInstruments.set([...snap.rackInstruments]);
+      this.auditionBpm.set(snap.auditionBpm);
+      this.lastClearedSection.set(null);
+      this.lastClearedBar.set(null);
+      void this.stage.sendCommand({ type: 'SetCustomPercussionPattern', payload: normalized });
+      if (this.sectionModeEnabled()) {
+        this.syncSessionSectionsToEngine();
+      }
+    } finally {
+      this.suppressLoopUndo = false;
+    }
+  }
+
+  protected onUndoLoop(): void {
+    const stack = this.loopUndoStack();
+    if (stack.length === 0) return;
+    const prev = stack[stack.length - 1];
+    const cur = this.captureLoopSnapshot();
+    this.loopUndoStack.set(stack.slice(0, -1));
+    this.loopRedoStack.update((r) => [...r.slice(-39), cur]);
+    this.restoreLoopSnapshot(prev);
+    this.saveStatus.set('Undid loop change.');
+  }
+
+  protected onRedoLoop(): void {
+    const stack = this.loopRedoStack();
+    if (stack.length === 0) return;
+    const next = stack[stack.length - 1];
+    const cur = this.captureLoopSnapshot();
+    this.loopRedoStack.set(stack.slice(0, -1));
+    this.loopUndoStack.update((u) => [...u.slice(-39), cur]);
+    this.restoreLoopSnapshot(next);
+    this.saveStatus.set('Redid loop change.');
   }
 
   protected readonly activeSection = computed<LoopSectionDef | null>(() => {
@@ -599,32 +868,18 @@ export class LoopStudioComponent implements OnDestroy {
     return Math.floor(step / Math.max(1, this.draft().steps_per_bar));
   });
 
-  protected readonly visibleStepColumns = computed<
-    {
-      bar: number;
-      localStep: number;
-      globalStep: number;
-      beatStart: boolean;
-      majorBeatStart: boolean;
-      beatNumber: number | null;
-      barStart: boolean;
-    }[]
-  >(() => {
+  protected readonly visibleStepColumns = computed<VisibleStepColumn[]>(() => {
     const d = this.draft();
     const spb = d.steps_per_bar;
     const ts = this.draftTimeSignature();
-    const cols: {
-      bar: number;
-      localStep: number;
-      globalStep: number;
-      beatStart: boolean;
-      majorBeatStart: boolean;
-      beatNumber: number | null;
-      barStart: boolean;
-    }[] = [];
+    const cols: VisibleStepColumn[] = [];
     for (const bar of this.visibleBars()) {
+      let beatGroupIndex = 0;
       for (let local = 0; local < spb; local++) {
         const beatMeta = getBeatColumnMeta(ts, spb, local);
+        if (local > 0 && beatMeta.beatStart) {
+          beatGroupIndex++;
+        }
         cols.push({
           bar,
           localStep: local,
@@ -633,11 +888,69 @@ export class LoopStudioComponent implements OnDestroy {
           majorBeatStart: beatMeta.majorBeatStart,
           beatNumber: beatMeta.beatNumber,
           barStart: local === 0,
+          beatGroupIndex,
         });
       }
     }
     return cols;
   });
+
+  protected readonly visibleBarGroups = computed<VisibleBarColumnGroup[]>(() => {
+    const cols = this.visibleStepColumns();
+    const byBar = new Map<number, VisibleStepColumn[]>();
+    for (const col of cols) {
+      let list = byBar.get(col.bar);
+      if (!list) {
+        list = [];
+        byBar.set(col.bar, list);
+      }
+      list.push(col);
+    }
+    return this.visibleBars()
+      .filter((bar) => byBar.has(bar))
+      .map((bar) => ({ bar, columns: byBar.get(bar)! }));
+  });
+
+  protected readonly isMultiBarView = computed<boolean>(
+    () => this.barScope() === 'all' && this.visibleBars().length > 1,
+  );
+
+  protected readonly isCompactMultiBarView = computed<boolean>(
+    () => this.barScope() === 'all' && this.visibleStepColumns().length >= 32,
+  );
+
+  protected readonly isUltraCompactSteps = computed<boolean>(
+    () => this.barScope() === 'all' && this.visibleStepColumns().length >= 48,
+  );
+
+  protected readonly requiresHorizontalScrollFloor = computed<boolean>(
+    () => this.visibleStepColumns().length > 64,
+  );
+
+  protected onSetBarScope(scope: BarViewScope): void {
+    this.barScope.set(scope);
+    if (scope === 'all' && this.draft().bars_in_cycle >= 3) {
+      if (this.librarySidebarOpen()) {
+        this.librarySidebarOpen.set(false);
+        this.sidebarAutoCollapsedForAllBars = true;
+      }
+    } else if (scope !== 'all' && this.sidebarAutoCollapsedForAllBars) {
+      this.librarySidebarOpen.set(true);
+      this.sidebarAutoCollapsedForAllBars = false;
+    }
+  }
+
+  protected onToggleLibrarySidebar(): void {
+    this.sidebarAutoCollapsedForAllBars = false;
+    this.librarySidebarOpen.set(!this.librarySidebarOpen());
+  }
+
+  private restoreAutoCollapsedSidebar(): void {
+    if (this.sidebarAutoCollapsedForAllBars) {
+      this.librarySidebarOpen.set(true);
+      this.sidebarAutoCollapsedForAllBars = false;
+    }
+  }
 
   protected readonly totalHitsCount = computed<number>(() => this.draft().hits.length);
 
@@ -712,7 +1025,8 @@ export class LoopStudioComponent implements OnDestroy {
       Math.abs(sh.punch - 0.5) > 0.01 ||
       sh.drive > 0.01 ||
       sh.trim_start > 0.005 ||
-      Math.abs(sh.trim_end - 1.0) > 0.005
+      Math.abs(sh.trim_end - 1.0) > 0.005 ||
+      Math.abs((sh.stereo_width ?? 1.0) - 1.0) > 0.01
     );
   }
 
@@ -737,8 +1051,17 @@ export class LoopStudioComponent implements OnDestroy {
       drive: Math.round(sh.drive * 100) / 100,
       trim_start: Math.round(sh.trim_start * 100) / 100,
       trim_end: Math.round(sh.trim_end * 100) / 100,
+      stereo_width: Math.round((sh.stereo_width ?? 1.0) * 100) / 100,
       name: this.instSoundName().trim(),
       isDefault: this.instSoundDefault(),
+      kitVariant: this.instSoundKitVariant(),
+      layers: this.instSoundLayers().map((l) => ({
+        sample_path: l.sample_path,
+        gain: Math.round(l.gain * 100) / 100,
+        pan: Math.round(l.pan * 100) / 100,
+        delay_ms: Math.round(l.delay_ms * 10) / 10,
+        tune_semitones: Math.round(l.tune_semitones * 10) / 10,
+      })),
     });
   }
 
@@ -770,6 +1093,13 @@ export class LoopStudioComponent implements OnDestroy {
       savedPreset?.name ?? ch.sound_preset_name ?? `Custom ${meta?.shortLabel ?? instrument}`,
     );
     this.instSoundDefault.set(Boolean(savedPreset?.is_default_for_instrument));
+    this.instSoundKitVariant.set(savedPreset?.target_variant ?? 'Standard');
+    this.instSoundLayers.set(
+      (savedPreset?.layers ?? []).map((l) => ({
+        ...l,
+        shaper: { ...defaultInstrumentSoundShaper(), ...(l.shaper ?? {}) },
+      })),
+    );
     this.instSoundSavedDigest.set(this.computeInstrumentSoundDigest(instrument));
   }
 
@@ -908,9 +1238,12 @@ export class LoopStudioComponent implements OnDestroy {
       pan: ch.pan,
       shaper: this.getChannelShaper(instrument),
       is_default_for_instrument: isDuplicate ? false : this.instSoundDefault(),
+      layers: this.instSoundLayers().length > 0 ? this.instSoundLayers().map((l) => ({ ...l, shaper: { ...l.shaper } })) : undefined,
+      target_variant: this.instSoundKitVariant(),
     };
 
-    await this.stage.saveInstrumentSound(sound);
+    const nextList = await this.stage.saveInstrumentSound(sound);
+    const savedRecord = nextList.find((s) => s.id === id);
     await this.stage.sendCommand({
       type: 'SetPercussionChannel',
       payload: {
@@ -919,6 +1252,12 @@ export class LoopStudioComponent implements OnDestroy {
         sound_preset_name: cleanName,
       },
     });
+    if (savedRecord?.source_sample_path && this.instSoundLayers().length > 0) {
+      await this.stage.sendCommand({
+        type: 'LoadPercussionInstrumentSample',
+        payload: { instrument, path: savedRecord.source_sample_path },
+      });
+    }
     this.instSoundName.set(cleanName);
     if (isDuplicate) {
       this.instSoundDefault.set(false);
@@ -968,9 +1307,186 @@ export class LoopStudioComponent implements OnDestroy {
     }
   }
 
+  // --- Stereo Monitor, Multi-Layer Sound Blender, Kit Install & Sound Packs ---
+
+  protected onToggleStereoMonitor(): void {
+    const next = !Boolean(this.snap().studio_stereo_monitor);
+    void this.stage.sendCommand({ type: 'SetStudioStereoMonitor', payload: next });
+  }
+
+  protected onAddSoundLayer(instrument: PercussionInstrument): void {
+    const cur = this.instSoundLayers();
+    if (cur.length >= 4) return;
+    const savedForInst = this.savedSoundsForInstrument(instrument);
+    const allSaved = this.stage.savedInstrumentSounds();
+    const first = savedForInst[cur.length] ?? savedForInst[0] ?? allSaved[0];
+    const ch = this.getChannelConfig(instrument);
+    const samplePath =
+      first?.source_sample_path || first?.rendered_wav_path || ch.sample_path || '';
+    const label = first?.name || (samplePath ? this.sampleFileBasename(samplePath) : `Layer ${cur.length + 1}`);
+    this.instSoundLayers.set([
+      ...cur,
+      {
+        sample_path: samplePath,
+        label,
+        gain: 0.9,
+        pan: cur.length === 0 ? -0.15 : cur.length === 1 ? 0.15 : 0.0,
+        delay_ms: cur.length * 4,
+        tune_semitones: 0,
+        shaper: defaultInstrumentSoundShaper(),
+      },
+    ]);
+  }
+
+  protected onRemoveSoundLayer(index: number): void {
+    this.instSoundLayers.update((list) => list.filter((_, i) => i !== index));
+  }
+
+  protected onUpdateSoundLayer(index: number, patch: Partial<SoundLayerSpec>): void {
+    this.instSoundLayers.update((list) =>
+      list.map((layer, i) => (i === index ? { ...layer, ...patch } : layer)),
+    );
+  }
+
+  protected onSelectLayerSavedSound(index: number, soundId: string): void {
+    const found = this.stage.savedInstrumentSounds().find((s) => s.id === soundId);
+    if (!found) return;
+    const path = found.source_sample_path || found.rendered_wav_path;
+    this.onUpdateSoundLayer(index, {
+      sample_path: path,
+      label: found.name,
+    });
+  }
+
+  protected async onBrowseLayerWav(index: number): Promise<void> {
+    const path = await this.stage.browseAudioSampleFile();
+    if (!path) return;
+    this.onUpdateSoundLayer(index, {
+      sample_path: path,
+      label: this.sampleFileBasename(path),
+    });
+  }
+
+  protected async onAuditionLayeredSound(instrument: PercussionInstrument): Promise<void> {
+    const layers = this.instSoundLayers().filter((l) => Boolean(l.sample_path?.trim()));
+    if (layers.length === 0) {
+      this.instSoundStatus.set('Add at least one layer with an audio sample to audition.');
+      return;
+    }
+    const ch = this.getChannelConfig(instrument);
+    const preview: SavedInstrumentSound = {
+      id: ch.sound_preset_id || 'preview-blend',
+      name: this.instSoundName().trim() || `Custom ${instrument}`,
+      instrument,
+      source_sample_path: null,
+      rendered_wav_path: '',
+      tune_semitones: ch.tune_semitones ?? 0,
+      follow_song_key: Boolean(ch.follow_song_key),
+      gain: ch.gain,
+      pan: ch.pan,
+      shaper: this.getChannelShaper(instrument),
+      is_default_for_instrument: false,
+      layers,
+      target_variant: this.instSoundKitVariant(),
+    };
+    await this.stage.auditionLayeredInstrumentSound(preview);
+    this.instSoundStatus.set(`Auditioning ${layers.length}-layer stereo blend.`);
+  }
+
+  protected async onInstallSoundToKit(instrument: PercussionInstrument): Promise<void> {
+    const variant = this.instSoundKitVariant();
+    const ch = this.getChannelConfig(instrument);
+    // Ensure a baked stereo WAV exists before installing into the active kit.
+    if (!ch.sound_preset_id || this.isInstrumentSoundDirty(instrument) || this.instSoundLayers().length > 0) {
+      await this.onSaveInstrumentSound(instrument);
+    }
+    const updatedCh = this.getChannelConfig(instrument);
+    const savedPreset = updatedCh.sound_preset_id
+      ? this.stage.savedInstrumentSounds().find((s) => s.id === updatedCh.sound_preset_id)
+      : undefined;
+    const sourceWav =
+      savedPreset?.rendered_wav_path || savedPreset?.source_sample_path || updatedCh.sample_path || '';
+    if (!sourceWav) {
+      this.instSoundStatus.set('Save the sound first to generate a WAV file for the kit.');
+      return;
+    }
+    const kitDir =
+      this.snap().percussion_kit_dir ?? this.stage.percussionKits()[0]?.dir ?? '';
+    if (!kitDir) {
+      this.instSoundStatus.set('No active Percussion Kit found. Generate or select a kit first.');
+      return;
+    }
+    const info = await this.stage.installSoundIntoKit(kitDir, instrument, variant, sourceWav);
+    const vLabel = variant === 'Standard' ? 'Normal' : variant;
+    if (info) {
+      this.instSoundStatus.set(
+        `Installed "${this.instSoundName().trim() || instrument}" to ${info.name} (${vLabel}).`,
+      );
+    }
+  }
+
+  protected onToggleSoundPacksDrawer(): void {
+    const next = !this.soundPacksOpen();
+    this.soundPacksOpen.set(next);
+    this.soundPackStatus.set(null);
+    if (next && this.soundPackSelectedIds().length === 0) {
+      this.soundPackSelectedIds.set(this.stage.savedInstrumentSounds().map((s) => s.id));
+    }
+  }
+
+  protected onToggleSoundPackSelection(id: string): void {
+    this.soundPackSelectedIds.update((list) =>
+      list.includes(id) ? list.filter((x) => x !== id) : [...list, id],
+    );
+  }
+
+  protected onSelectAllSoundPackSounds(): void {
+    this.soundPackSelectedIds.set(this.stage.savedInstrumentSounds().map((s) => s.id));
+  }
+
+  protected onSelectClapSoundPackSounds(): void {
+    this.soundPackSelectedIds.set(
+      this.stage
+        .savedInstrumentSounds()
+        .filter((s) => s.instrument === 'Claps')
+        .map((s) => s.id),
+    );
+  }
+
+  protected async onExportSoundPack(): Promise<void> {
+    const ids = this.soundPackSelectedIds();
+    if (ids.length === 0) {
+      this.soundPackStatus.set('Select at least one saved sound to export.');
+      return;
+    }
+    const summary = await this.stage.exportSoundPack(
+      ids,
+      this.soundPackName().trim() || 'Psalm Stage Sound Pack',
+      this.soundPackAuthor().trim(),
+      this.soundPackDescription().trim(),
+    );
+    if (summary) {
+      this.soundPackStatus.set(
+        `Exported "${summary.name}" (${summary.sound_count} sounds) to ${this.sampleFileBasename(summary.path)}.`,
+      );
+    }
+  }
+
+  protected async onImportSoundPack(): Promise<void> {
+    const result = await this.stage.importSoundPack(this.soundPackImportCreateKit());
+    if (result) {
+      const kitNote = result.created_kit
+        ? ` and created kit "${result.created_kit.name}"`
+        : '';
+      this.soundPackStatus.set(
+        `Imported "${result.pack_name}" (${result.imported_sounds.length} sounds)${kitNote}.`,
+      );
+    }
+  }
+
   // --- Dirty Digest Helpers ---
 
-  private computeLoopDigest(): string {
+  private computeLoopDigest(includeBpm = true): string {
     const cur = this.draft();
     const curId = this.activeSectionId();
     const normCur = normalizePattern(cur);
@@ -998,7 +1514,7 @@ export class LoopStudioComponent implements OnDestroy {
     const s = this.snap();
     return JSON.stringify({
       name: cur.name.trim(),
-      bpm: Math.round(this.auditionBpm()),
+      ...(includeBpm ? { bpm: Math.round(this.auditionBpm()) } : {}),
       ts: resolvePatternTimeSignature(cur),
       rack: this.rackInstruments(),
       kit_dir: s.percussion_kit_dir ?? null,
@@ -1015,6 +1531,26 @@ export class LoopStudioComponent implements OnDestroy {
         ]),
       sections,
     });
+  }
+
+  private resolveExistingSessionId(
+    preferredId?: string | null,
+    preferredName?: string | null,
+  ): string | null {
+    const sessions = this.stage.drumLoopSessions();
+    const cleanId = preferredId?.trim();
+    if (cleanId && sessions.some((ds) => ds.id === cleanId)) {
+      return cleanId;
+    }
+    const cleanName = preferredName?.trim().toLowerCase();
+    if (cleanName) {
+      const byName = sessions.find((ds) => ds.name.trim().toLowerCase() === cleanName);
+      if (byName) return byName.id;
+    }
+    if (cleanId) {
+      return cleanId;
+    }
+    return null;
   }
 
   private markLoopSaved(): void {
@@ -1041,6 +1577,9 @@ export class LoopStudioComponent implements OnDestroy {
   // --- Extensible Instrument Rack & Palette Actions ---
 
   protected onAddInstrumentToRack(instrument: PercussionInstrument): void {
+    if (!this.rackInstruments().includes(instrument)) {
+      this.pushLoopUndo();
+    }
     this.rackInstruments.update((list) => (list.includes(instrument) ? list : [...list, instrument]));
     this.onAuditionInstrument(instrument);
   }
@@ -1060,6 +1599,7 @@ export class LoopStudioComponent implements OnDestroy {
     const curRack = this.rackInstruments();
     if (curRack.includes(nextInst)) return;
 
+    this.pushLoopUndo();
     this.commitDraftIntoActiveSection();
     this.rackInstruments.set(curRack.map((inst) => (inst === oldInst ? nextInst : inst)));
     if (this.expandedTrackInstrument() === oldInst) {
@@ -1098,6 +1638,8 @@ export class LoopStudioComponent implements OnDestroy {
   }
 
   protected onRemoveInstrumentFromRack(instrument: PercussionInstrument): void {
+    if (this.rackInstruments().length <= 1) return;
+    this.pushLoopUndo();
     this.rackInstruments.update((list) => {
       if (list.length <= 1) return list;
       return list.filter((x) => x !== instrument);
@@ -1171,6 +1713,7 @@ export class LoopStudioComponent implements OnDestroy {
   }
 
   protected onAutoBuildSections(): void {
+    this.pushLoopUndo();
     const derived = deriveDynamicSectionsFromGroove(this.draft(), this.sessionSections());
     this.sessionSections.set(derived);
     const curSec = derived.find((s) => s.id === this.activeSectionId()) ?? derived[0];
@@ -1238,6 +1781,8 @@ export class LoopStudioComponent implements OnDestroy {
   }
 
   protected onAddSessionSection(): void {
+    if (this.sessionSections().length >= 9) return;
+    this.pushLoopUndo();
     this.commitDraftIntoActiveSection();
     const curList = this.sessionSections();
     if (curList.length >= 9) return;
@@ -1266,6 +1811,7 @@ export class LoopStudioComponent implements OnDestroy {
   protected onRemoveSessionSection(sectionId: string): void {
     const curList = this.sessionSections();
     if (curList.length <= 1) return;
+    this.pushLoopUndo();
     this.lastClearedSection.set(null);
     this.lastClearedBar.set(null);
     const filtered = curList.filter((s) => s.id !== sectionId);
@@ -1290,19 +1836,21 @@ export class LoopStudioComponent implements OnDestroy {
   protected buildCurrentSessionPreset(
     idOverride?: string,
     nameOverride?: string,
+    bpmOverride?: number,
   ): DrumLoopSessionPreset {
     this.commitDraftIntoActiveSection();
     const s = this.snap();
     const cur = this.draft();
     const cleanName = (nameOverride ?? cur.name).trim() || 'Custom Worship Loop';
-    const existingId = this.loadedLoopId();
+    const existingId =
+      this.loadedLoopId() ?? this.resolveExistingSessionId(null, cleanName);
     const id = idOverride ?? existingId ?? this.generateUniqueLoopId(cleanName);
     const ts = resolvePatternTimeSignature(cur);
     return {
       id,
       name: cleanName,
       style: this.selectedStylePreset(),
-      bpm: this.auditionBpm(),
+      bpm: bpmOverride ?? this.auditionBpm(),
       time_signature: ts,
       active_instruments: [...this.rackInstruments()],
       kit_dir: s.percussion_kit_dir,
@@ -1319,11 +1867,15 @@ export class LoopStudioComponent implements OnDestroy {
     };
   }
 
-  protected async onSaveChanges(): Promise<DrumLoopSessionPreset> {
+  protected async onSaveChanges(bpmOverride?: number): Promise<DrumLoopSessionPreset> {
     const legacyIdToRemove = this.loadedLegacyLoopId();
-    const preset = this.buildCurrentSessionPreset(
-      this.loadedLoopId() ?? legacyIdToRemove ?? undefined,
-    );
+    const cleanName = this.draft().name.trim() || 'Custom Worship Loop';
+    const existingId =
+      this.loadedLoopId() ??
+      legacyIdToRemove ??
+      this.resolveExistingSessionId(null, cleanName) ??
+      undefined;
+    const preset = this.buildCurrentSessionPreset(existingId, undefined, bpmOverride);
     this.draft.update((d) => ({ ...d, id: preset.id, name: preset.name }));
     await this.stage.saveDrumLoopSession(preset);
 
@@ -1521,7 +2073,7 @@ export class LoopStudioComponent implements OnDestroy {
     this.activeSessionId.set('');
     this.sessionSections.set(blankSections);
     this.activeSectionId.set('groove');
-    this.barScope.set(0);
+    this.onSetBarScope(0);
     this.draft.set(blank);
     this.exportTitle.set(name);
     this.markLoopSaved();
@@ -1568,6 +2120,7 @@ export class LoopStudioComponent implements OnDestroy {
     }
     this.exportTitle.set(found.name);
     await this.stage.sendCommand({ type: 'ApplyDrumLoopSession', payload: found });
+    this.clearLoopHistory();
     this.markLoopSaved();
     this.saveStatus.set(`Loaded "${found.name}"`);
   }
@@ -1575,7 +2128,7 @@ export class LoopStudioComponent implements OnDestroy {
   protected onLoadSavedLoop(loopId: string): void {
     const found = this.stage.percussionLoops().find((l) => l.id === loopId);
     if (!found) return;
-    this.barScope.set(0);
+    this.onSetBarScope(0);
     this.exportTitle.set(found.name);
     const cloned = normalizePattern(cloneCustomPattern(found));
     this.loadedLoopId.set(null);
@@ -1587,6 +2140,7 @@ export class LoopStudioComponent implements OnDestroy {
     this.ensureRackIncludesPattern(cloned);
     this.draft.set(cloned);
     void this.stage.sendCommand({ type: 'SetCustomPercussionPattern', payload: cloned });
+    this.clearLoopHistory();
     this.markLoopSaved();
     this.saveStatus.set(`Loaded "${found.name}"`);
   }
@@ -1768,7 +2322,31 @@ export class LoopStudioComponent implements OnDestroy {
     if (!this.draft().name.trim()) {
       this.draft.update((d) => ({ ...d, name: `${item.title} Loop` }));
     }
-    const preset = await this.onSaveChanges();
+
+    const existingId =
+      this.loadedLoopId() ??
+      this.resolveExistingSessionId(
+        item.percussion_lock?.loop_session_id,
+        item.percussion_lock?.loop_session_name ?? this.draft().name,
+      );
+    const existingSession = existingId
+      ? this.stage.drumLoopSessions().find((ds) => ds.id === existingId) ?? null
+      : null;
+    const loopContentEdited =
+      this.targetSlotInitialLoopDigest === null ||
+      this.computeLoopDigest(false) !== this.targetSlotInitialLoopDigest;
+
+    // If only the setlist song's tempo changed (not the loop itself), reuse the shared loop
+    // without creating a duplicate or overwriting the shared loop's default tempo.
+    let preset: DrumLoopSessionPreset;
+    if (!loopContentEdited && existingSession) {
+      preset = existingSession;
+    } else {
+      const keepDefaultBpm =
+        existingSession !== null ? (this.loadedSessionDefaultBpm ?? existingSession.bpm) : undefined;
+      preset = await this.onSaveChanges(keepDefaultBpm);
+    }
+
     const s = this.snap();
     const lock = buildPercussionLockFromSession(preset, this.activeSectionId(), {
       gain: item.percussion_lock?.gain ?? s.percussion_gain,
@@ -1795,6 +2373,8 @@ export class LoopStudioComponent implements OnDestroy {
       },
     });
     this.originalTargetSlotLock = undefined;
+    this.targetSlotInitialLoopDigest = null;
+    this.loadedSessionDefaultBpm = null;
     this.loadedTargetSlot = null;
     this.returnToSetlistStudio.emit();
   }
@@ -1840,9 +2420,17 @@ export class LoopStudioComponent implements OnDestroy {
     const lock = item.percussion_lock;
     const defaultLoopTitle = `${item.title} Loop`;
     if (lock?.loop_sections && lock.loop_sections.some((sec) => Boolean(sec.custom_pattern))) {
-      this.loadedLoopId.set(lock.loop_session_id ?? null);
+      const resolvedId = this.resolveExistingSessionId(
+        lock.loop_session_id,
+        lock.loop_session_name,
+      );
+      const matchedSession = resolvedId
+        ? this.stage.drumLoopSessions().find((ds) => ds.id === resolvedId) ?? null
+        : null;
+      this.loadedLoopId.set(resolvedId);
       this.loadedLegacyLoopId.set(null);
-      this.activeSessionId.set(lock.loop_session_id ?? '');
+      this.activeSessionId.set(resolvedId ?? '');
+      this.loadedSessionDefaultBpm = matchedSession?.bpm ?? null;
       this.selectedStylePreset.set(lock.style);
       const clonedSecs = lock.loop_sections.map((sec) => ({
         ...sec,
@@ -1863,11 +2451,11 @@ export class LoopStudioComponent implements OnDestroy {
       this.activeSectionId.set(activeId);
       const activeSec = clonedSecs.find((sec) => sec.id === activeId) ?? clonedSecs[0];
       if (activeSec?.custom_pattern) {
-        const sessionTitle = lock.loop_session_name || defaultLoopTitle;
+        const sessionTitle = matchedSession?.name ?? lock.loop_session_name ?? defaultLoopTitle;
         this.draft.set(
           normalizePattern({
             ...cloneCustomPattern(activeSec.custom_pattern),
-            id: lock.loop_session_id || sanitizeLoopId(sessionTitle),
+            id: resolvedId || sanitizeLoopId(sessionTitle),
             name: sessionTitle,
             time_signature:
               activeSec.custom_pattern.time_signature ?? item.time_signature ?? undefined,
@@ -1876,6 +2464,7 @@ export class LoopStudioComponent implements OnDestroy {
       }
       this.syncRackFromSections(clonedSecs);
       this.markLoopSaved();
+      this.targetSlotInitialLoopDigest = this.computeLoopDigest(false);
       return;
     }
 
@@ -2056,7 +2645,12 @@ export class LoopStudioComponent implements OnDestroy {
     this.applyDraft(next);
     const scope = this.barScope();
     if (scope !== 'all' && scope >= targetBars) {
-      this.barScope.set(0);
+      this.onSetBarScope(0);
+    } else if (scope === 'all' && targetBars >= 3 && this.librarySidebarOpen()) {
+      this.librarySidebarOpen.set(false);
+      this.sidebarAutoCollapsedForAllBars = true;
+    } else if (targetBars < 3 && this.sidebarAutoCollapsedForAllBars) {
+      this.restoreAutoCollapsedSidebar();
     }
   }
 
@@ -2182,18 +2776,32 @@ export class LoopStudioComponent implements OnDestroy {
     }
   }
 
+  protected dismissNewLoopDrawer(): void {
+    this.newLoopDrawerOpen.set(false);
+    this.newLoopName.set('');
+    this.newLoopNameError.set(null);
+  }
+
   protected onToggleNewLoopDrawer(): void {
     const next = !this.newLoopDrawerOpen();
-    this.newLoopDrawerOpen.set(next);
-    if (next) {
-      this.newLoopName.set('');
-      this.newLoopStarter.set('blank');
-      this.newLoopNameError.set(null);
-      this.newLoopTimeSig.set(this.draftTimeSignatureKey());
-      this.newLoopBpm.set(String(Math.round(this.auditionBpm() || 120)));
-      const curBars = this.draft().bars_in_cycle;
-      this.newLoopBars.set(curBars === 1 || curBars === 4 ? curBars : 2);
+    if (!next) {
+      this.dismissNewLoopDrawer();
+      return;
     }
+    this.saveAsOpen.set(false);
+    this.soundPacksOpen.set(false);
+    this.attachPanelOpen.set(false);
+    this.newLoopDrawerOpen.set(true);
+    this.newLoopName.set('');
+    this.newLoopStarter.set('blank');
+    this.newLoopNameError.set(null);
+    this.newLoopTimeSig.set(this.draftTimeSignatureKey());
+    this.newLoopBpm.set(String(Math.round(this.auditionBpm() || 120)));
+    const curBars = this.draft().bars_in_cycle;
+    this.newLoopBars.set(curBars === 1 || curBars === 4 ? curBars : 2);
+    queueMicrotask(() => {
+      document.getElementById('loop-new-name-input')?.focus();
+    });
   }
 
   protected onNewLoopNameInput(val: string): void {
@@ -2233,7 +2841,7 @@ export class LoopStudioComponent implements OnDestroy {
     this.activeSessionId.set('');
     this.lastClearedSection.set(null);
     this.lastClearedBar.set(null);
-    this.barScope.set(0);
+    this.onSetBarScope(0);
     this.exportTitle.set(cleanName);
     this.newLoopDrawerOpen.set(false);
     this.newLoopNameError.set(null);
@@ -2548,16 +3156,29 @@ export class LoopStudioComponent implements OnDestroy {
     isCurrentPlayhead: boolean,
     beatStart: boolean,
     majorBeatStart = beatStart,
+    beatGroupIndex = 0,
+    compact = false,
   ): string {
-    const borderClass = majorBeatStart
-      ? 'border-l-2 border-l-zinc-500/80 '
-      : beatStart
-        ? 'border-l border-l-zinc-700/70 '
-        : '';
-    const ringClass = isCurrentPlayhead ? 'ring-2 ring-white/90 z-10 ' : '';
+    const borderClass = compact
+      ? majorBeatStart && beatGroupIndex > 0
+        ? 'border-l border-l-zinc-500/80 '
+        : beatStart && beatGroupIndex > 0
+          ? 'border-l border-l-zinc-700/70 '
+          : ''
+      : majorBeatStart
+        ? 'border-l-2 border-l-zinc-500/80 '
+        : beatStart
+          ? 'border-l border-l-zinc-700/70 '
+          : '';
+    const ringClass = isCurrentPlayhead
+      ? compact
+        ? 'ring-1 ring-white/95 z-10 '
+        : 'ring-2 ring-white/90 z-10 '
+      : '';
 
     if (!hit) {
-      return `${borderClass}${ringClass}border border-zinc-800/90 bg-zinc-950/90 hover:bg-zinc-800/80 hover:border-zinc-600`;
+      const emptyBg = beatGroupIndex % 2 === 0 ? 'bg-zinc-900/90' : 'bg-zinc-950/95';
+      return `${borderClass}${ringClass}border border-zinc-800/80 ${emptyBg} hover:bg-zinc-800/80 hover:border-zinc-600`;
     }
 
     if (hit.variant === 'Accent') {
@@ -2647,6 +3268,7 @@ export class LoopStudioComponent implements OnDestroy {
   }
 
   private applyDraft(next: CustomPercussionPattern): void {
+    this.pushLoopUndo();
     this.lastClearedSection.set(null);
     this.lastClearedBar.set(null);
     const normalized = normalizePattern(next);

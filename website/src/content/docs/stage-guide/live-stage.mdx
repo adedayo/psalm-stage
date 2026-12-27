@@ -13,7 +13,11 @@ import { Aside } from '@astrojs/starlight/components';
 
 - **Play / Stop (`Space`)**: Starts sample-accurate playback immediately or stops cleanly.
 - **Bar : Beat Counter & Beat Dots**: Shows live bar and beat position with an amber accent on **Beat 1** and emerald pulses on beats **2–4**. When the click audio is muted (`M`), the beat dots dim slightly while still keeping visual time for the band.
-- **Live Lock**: Locking the stage disables editing tabs (**Setlist Studio**, **Loop Studio**, **Import Workbench**), suppresses external sync interruptions, and engages **screen keep-awake** so your laptop display never sleeps mid-worship.
+- **Live Lock (Stage Shield)**: Locking the stage disables editing tabs (**Setlist Studio**, **Loop Studio**, **Import Workbench**), suppresses external sync interruptions, keeps the screen awake, moves Psalm Stage to **full screen**, and engages OS-level **FoH audio isolation** and notification suppression. Click the shield icon next to the Live Lock switch to inspect active protections or customize preferences:
+  - **Full Screen & Screen Keep-Awake**: Enters native full screen on enable and restores the prior window state on unlock.
+  - **macOS FoH Audio Isolation**: Pins Psalm Stage's audio stream directly to your hardware interface (`IOType::HalOutput`), acquires **CoreAudio Exclusive Hardware Lock (Hog Mode)** so no other app can send audio through the FoH interface, diverts macOS default and system outputs to a muted fallback output (such as built-in speakers or a virtual sink like BlackHole) while muting it first, and silences macOS system alert sounds. Everything restores cleanly on unlock and app exit.
+  - **Notification & Focus Suppression**: Optionally trigger named Apple Shortcuts (for example, `Stage DND On` and `Stage DND Off`) from the shield popover, or link Do Not Disturb directly to Psalm Stage in **System Settings → Focus → Do Not Disturb → Add Schedule → App → Psalm Stage**.
+  - **Linux & Windows**: Linux mutes non-Psalm-Stage PipeWire/PulseAudio playback streams and pauses GNOME/dunst banners; Windows full screen engages Focus Assist / Do Not Disturb when enabled in Windows settings.
 
 ## Dynamic Song Sections & Quantized Jumps
 
@@ -44,7 +48,8 @@ Section tiles (`Intro`, `Verse`, `Chorus`, `Bridge`, `Outro`, etc.) allow sponta
 ## Live Setlist Queue, `+ New Setlist` & Loop Studio
 
 - Manage your active Sunday service queue directly on stage, jump between songs with `Prev Song` / `Next Song`, or click **`+ New Setlist`** to save your current arrangement to Managed Setlists and start a fresh named setlist without leaving Live Stage.
-- Click **`Save Changes`** (highlighted in amber whenever **Unsaved changes** exist, or press `Cmd/Ctrl+S`) to overwrite the active setlist immediately with no popup. Use **`Save As...`** to save a duplicate copy under a new name or location.
+- Click **`Save Changes`** (highlighted in amber whenever **Unsaved changes** exist, or press `Cmd/Ctrl+S`) to overwrite the active setlist immediately with no popup. Use **`Save As...`** to save a duplicate copy under a new name or location. Both **`.psset`** (OS-associated plain JSON) and **`.json`** setlists are supported.
+- Use **Undo / Redo** (**`Cmd/Ctrl+Z`** / **`Shift+Cmd/Ctrl+Z`**, or the **`↶`** / **`↷`** buttons in the header row) to reverse or reapply recent setlist changes, and press **`Esc`** or click outside to dismiss open creation or option drawers.
 - Click **`Open Loop Studio →`** in the Percussion card to open the unified **Loop Studio** workspace (the duplicate inline stage mini-sequencer has been removed for a cleaner live view).
 
 <Aside type="tip">

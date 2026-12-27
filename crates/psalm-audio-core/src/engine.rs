@@ -183,9 +183,15 @@ pub struct EngineSnapshot {
     pub loop_sections: Vec<LoopSectionDef>,
     pub active_loop_section_id: Option<String>,
     pub armed_loop_section_id: Option<String>,
+    #[serde(default)]
+    pub active_loop_session_id: Option<String>,
+    #[serde(default)]
+    pub active_loop_session_name: Option<String>,
     pub loop_switch_timing: LoopSwitchTiming,
     pub loop_transition_accent: bool,
     pub routing_mode: OutputRoutingMode,
+    #[serde(default)]
+    pub studio_stereo_monitor: bool,
     pub device_name: String,
     pub device_sample_rate: u32,
     pub device_channels: u16,
@@ -399,6 +405,11 @@ pub enum EngineCommand {
         variant: HitVariant,
         velocity: f32,
     },
+    PreviewPercussionWav {
+        instrument: PercussionInstrument,
+        wav_path: String,
+        velocity: f32,
+    },
     StartPercussionAudition {
         bpm: f64,
         beats_per_bar: u8,
@@ -428,6 +439,7 @@ pub enum EngineCommand {
     LoadSetlist(SetlistManifest),
     ClearSetlist,
     SetRoutingMode(OutputRoutingMode),
+    SetStudioStereoMonitor(bool),
     SelectOutputDevice(String),
     RestoreSession(StageSessionState),
 }
@@ -444,6 +456,7 @@ struct BusFrame {
 struct SharedRouting {
     mode: OutputRoutingMode,
     master_gain: f32,
+    studio_stereo_monitor: bool,
 }
 
 pub struct AudioEngine {
@@ -458,6 +471,7 @@ impl AudioEngine {
         let shared_routing = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let shutdown = Arc::new(AtomicBool::new(false));
         let (cmd_tx, cmd_rx) = mpsc::channel::<EngineCommand>();
@@ -614,7 +628,13 @@ impl Drop for AudioEngine {
 }
 
 #[inline]
-fn route_bus_frame(frame: BusFrame, mode: OutputRoutingMode, master: f32, out_frame: &mut [f32]) {
+fn route_bus_frame(
+    frame: BusFrame,
+    mode: OutputRoutingMode,
+    master: f32,
+    studio_stereo_monitor: bool,
+    out_frame: &mut [f32],
+) {
     let out_channels = out_frame.len();
     if out_channels == 0 {
         return;
@@ -626,6 +646,39 @@ fn route_bus_frame(frame: BusFrame, mode: OutputRoutingMode, master: f32, out_fr
     let iem_l = frame.iem_l.clamp(-1.0, 1.0);
     let iem_r = frame.iem_r.clamp(-1.0, 1.0);
     let iem_mono = ((frame.iem_l + frame.iem_r) * 0.5).clamp(-1.0, 1.0);
+
+    if studio_stereo_monitor {
+        if out_channels >= 4 && mode.is_multichannel() {
+            // Preserve dedicated 4-channel stereo split (Music is already true L/R stereo).
+            if mode.is_click_first() {
+                out_frame[0] = iem_l;
+                out_frame[1] = iem_r;
+                out_frame[2] = music_l;
+                out_frame[3] = music_r;
+            } else {
+                out_frame[0] = music_l;
+                out_frame[1] = music_r;
+                out_frame[2] = iem_l;
+                out_frame[3] = iem_r;
+            }
+            for s in out_frame.iter_mut().skip(4) {
+                *s = 0.0;
+            }
+            return;
+        }
+        if out_channels >= 2 {
+            // Full L/R stereo audition monitor across both ears; optional click centered softly.
+            let click_center = iem_mono * 0.55;
+            out_frame[0] = (music_l + click_center).clamp(-1.0, 1.0);
+            out_frame[1] = (music_r + click_center).clamp(-1.0, 1.0);
+            for s in out_frame.iter_mut().skip(2) {
+                *s = 0.0;
+            }
+            return;
+        }
+        out_frame[0] = (music_mono + iem_mono * 0.55).clamp(-1.0, 1.0);
+        return;
+    }
 
     match mode {
         OutputRoutingMode::SplitLeftRight => {
@@ -709,14 +762,14 @@ fn try_build_output_stream(
         .build_output_stream(
             &stream_config,
             move |data: &mut [f32], _| {
-                let (mode, master) = shared_routing
+                let (mode, master, studio_stereo) = shared_routing
                     .try_read()
-                    .map(|g| (g.mode, g.master_gain))
-                    .unwrap_or((OutputRoutingMode::SplitLeftRight, 1.0));
+                    .map(|g| (g.mode, g.master_gain, g.studio_stereo_monitor))
+                    .unwrap_or((OutputRoutingMode::SplitLeftRight, 1.0, false));
 
                 for out_frame in data.chunks_mut(out_channels) {
                     let frame = consumer.pop().unwrap_or_default();
-                    route_bus_frame(frame, mode, master, out_frame);
+                    route_bus_frame(frame, mode, master, studio_stereo, out_frame);
                 }
             },
             |err| log::error!("cpal output stream error: {err}"),
@@ -1014,6 +1067,7 @@ struct MixerState {
     percussion_audition_playing: bool,
     percussion_audition_bpm: f64,
     percussion_audition_bpb: u8,
+    studio_stereo_monitor: bool,
     percussion_audition_beat: f64,
     percussion_audition_with_click: bool,
     percussion_audition_last_beat: Option<i64>,
@@ -1101,6 +1155,7 @@ impl MixerState {
             percussion_audition_playing: false,
             percussion_audition_bpm: base_bpm,
             percussion_audition_bpb: 4,
+            studio_stereo_monitor: false,
             percussion_audition_beat: 0.0,
             percussion_audition_with_click: false,
             percussion_audition_last_beat: None,
@@ -1168,6 +1223,7 @@ impl MixerState {
             percussion_audition_playing: false,
             percussion_audition_bpm: base_bpm,
             percussion_audition_bpb: 4,
+            studio_stereo_monitor: false,
             percussion_audition_beat: 0.0,
             percussion_audition_with_click: false,
             percussion_audition_last_beat: None,
@@ -1691,6 +1747,7 @@ impl MixerState {
                     pan: self.pad.pan,
                 };
                 if let Some(item) = self.setlist_items.get_mut(slot) {
+                    item.ambient_pad_enabled = lock.enabled;
                     item.pad_lock = Some(lock);
                 }
             }
@@ -1877,12 +1934,24 @@ impl MixerState {
                     }
                     if let Some(pad_on) = ambient_pad_enabled {
                         item.ambient_pad_enabled = pad_on;
+                        if pad_lock.is_none() {
+                            if let Some(ref mut lock) = item.pad_lock {
+                                lock.enabled = pad_on;
+                            }
+                        }
                     }
                     if let Some(pad_k) = pad_key_override {
                         item.pad_key_override = pad_k;
                     }
                     let mut pad_lock_changed = false;
-                    if let Some(lock_opt) = pad_lock {
+                    if let Some(mut lock_opt) = pad_lock {
+                        if let Some(pad_on) = ambient_pad_enabled {
+                            if let Some(ref mut lock) = lock_opt {
+                                lock.enabled = pad_on;
+                            }
+                        } else if let Some(ref lock) = lock_opt {
+                            item.ambient_pad_enabled = lock.enabled;
+                        }
                         item.pad_lock = lock_opt;
                         pad_lock_changed = true;
                     }
@@ -1903,6 +1972,7 @@ impl MixerState {
                     }
                     let applied_lock = item.pad_lock.clone();
                     let applied_perc = item.percussion_lock.clone();
+                    let updated_ambient_pad_enabled = item.ambient_pad_enabled;
                     let updated_key_shift = item.key_shift_semitones;
                     let updated_bpm_override = item.bpm_override;
                     let updated_click_mode = item.click_mode;
@@ -1931,7 +2001,15 @@ impl MixerState {
                         }
                         if pad_lock_changed {
                             if let Some(lock) = applied_lock {
-                                self.apply_pad_lock(&lock);
+                                self.apply_pad_lock_with_enabled(
+                                    &lock,
+                                    updated_ambient_pad_enabled && lock.enabled,
+                                );
+                            }
+                        } else if let Some(pad_on) = ambient_pad_enabled {
+                            self.pad.enabled = pad_on;
+                            if pad_on {
+                                self.pad.muted = false;
                             }
                         }
                         if perc_lock_changed {
@@ -1979,9 +2057,20 @@ impl MixerState {
                     }
                     if let Some(pad_on) = patch.ambient_pad_enabled {
                         item.ambient_pad_enabled = pad_on;
+                        if let Some(ref mut lock) = item.pad_lock {
+                            lock.enabled = pad_on;
+                        }
                     }
                     if let Some(ref lock_opt) = patch.pad_lock {
-                        item.pad_lock = lock_opt.clone();
+                        let mut next_lock = lock_opt.clone();
+                        if let Some(pad_on) = patch.ambient_pad_enabled {
+                            if let Some(ref mut lock) = next_lock {
+                                lock.enabled = pad_on;
+                            }
+                        } else if let Some(ref lock) = next_lock {
+                            item.ambient_pad_enabled = lock.enabled;
+                        }
+                        item.pad_lock = next_lock;
                     }
                     if let Some(ref sec_opt) = patch.section_id {
                         item.section_id = sec_opt.clone();
@@ -2094,14 +2183,16 @@ impl MixerState {
                                     item.click_mode.unwrap_or(self.song.manifest.click_mode);
                                 self.apply_click_mode_state();
                             }
-                            if let Some(pad_on) = patch.ambient_pad_enabled {
+                            if let Some(Some(ref lock)) = patch.pad_lock {
+                                self.apply_pad_lock_with_enabled(
+                                    lock,
+                                    item.ambient_pad_enabled && lock.enabled,
+                                );
+                            } else if let Some(pad_on) = patch.ambient_pad_enabled {
                                 self.pad.enabled = pad_on;
                                 if pad_on {
                                     self.pad.muted = false;
                                 }
-                            }
-                            if let Some(Some(ref lock)) = patch.pad_lock {
-                                self.apply_pad_lock(lock);
                             }
                             if let Some(ref perc_lock) = item.percussion_lock {
                                 if patch.percussion_mode.is_some()
@@ -2482,6 +2573,22 @@ impl MixerState {
             } => {
                 self.percussion.trigger_preview(instrument, variant, velocity);
             }
+            EngineCommand::PreviewPercussionWav {
+                instrument,
+                wav_path,
+                velocity,
+            } => {
+                if !wav_path.trim().is_empty() {
+                    if let Ok(loaded) = load_single_instrument_sample(Path::new(wav_path.trim())) {
+                        self.percussion.trigger_temporary_preview_sample(
+                            instrument,
+                            Arc::new(loaded),
+                            velocity,
+                            InstrumentSoundShaper::default(),
+                        );
+                    }
+                }
+            }
             EngineCommand::StartPercussionAudition {
                 bpm,
                 beats_per_bar,
@@ -2602,6 +2709,12 @@ impl MixerState {
             }
             EngineCommand::SetRoutingMode(mode) => {
                 self.apply_routing_mode(mode, shared_routing);
+            }
+            EngineCommand::SetStudioStereoMonitor(enabled) => {
+                self.studio_stereo_monitor = enabled;
+                if let Ok(mut r) = shared_routing.write() {
+                    r.studio_stereo_monitor = enabled;
+                }
             }
             EngineCommand::SelectOutputDevice(name) => {
                 self.switch_output_device(Some(&name), shared_routing);
@@ -3214,9 +3327,9 @@ impl MixerState {
         self.request_adjacent_preloads(slot);
     }
 
-    fn apply_pad_lock(&mut self, lock: &PadLockConfig) {
-        self.pad.enabled = lock.enabled;
-        if lock.enabled {
+    fn apply_pad_lock_with_enabled(&mut self, lock: &PadLockConfig, enabled: bool) {
+        self.pad.enabled = enabled;
+        if enabled {
             self.pad.muted = false;
         }
         self.pad.gain = lock.gain.clamp(0.0, 1.5);
@@ -3327,10 +3440,10 @@ impl MixerState {
 
         self.active_setlist_slot = Some(slot);
         if let Some(ref lock) = item.pad_lock {
-            self.apply_pad_lock(lock);
-        } else if (engage_pad || item.slot_kind == SetlistSlotKind::PadOnly)
-            && item.ambient_pad_enabled
-        {
+            self.apply_pad_lock_with_enabled(lock, item.ambient_pad_enabled && lock.enabled);
+        } else if !item.ambient_pad_enabled {
+            self.pad.enabled = false;
+        } else if engage_pad || item.slot_kind == SetlistSlotKind::PadOnly {
             self.pad.enabled = true;
             self.pad.muted = false;
         }
@@ -4168,10 +4281,10 @@ impl MixerState {
             let (b, bt, _) = self.song.manifest.seconds_to_bar_beat(cur_sec);
             (b, bt, bpb)
         };
-        let (routing_mode, master_gain) = shared_routing
+        let (routing_mode, master_gain, studio_stereo_monitor) = shared_routing
             .read()
-            .map(|r| (r.mode, r.master_gain))
-            .unwrap_or((OutputRoutingMode::SplitLeftRight, 1.0));
+            .map(|r| (r.mode, r.master_gain, r.studio_stereo_monitor))
+            .unwrap_or((OutputRoutingMode::SplitLeftRight, 1.0, false));
 
         if let Ok(mut snap) = snapshot.write() {
             snap.song_id = Some(self.song.manifest.id.clone());
@@ -4257,6 +4370,8 @@ impl MixerState {
             snap.loop_sections = self.percussion.loop_sections.clone();
             snap.active_loop_section_id = self.percussion.active_loop_section_id();
             snap.armed_loop_section_id = self.percussion.armed_loop_section_id();
+            snap.active_loop_session_id = self.percussion.active_loop_session_id.clone();
+            snap.active_loop_session_name = self.percussion.active_loop_session_name.clone();
             snap.loop_switch_timing = self.percussion.loop_switch_timing;
             snap.loop_transition_accent = self.percussion.loop_transition_accent;
             snap.setlist_items = self
@@ -4322,6 +4437,7 @@ impl MixerState {
                 })
                 .collect();
             snap.routing_mode = routing_mode;
+            snap.studio_stereo_monitor = studio_stereo_monitor;
             snap.device_name = self.device_name.clone();
             snap.device_sample_rate = self.sample_rate;
             snap.device_channels = self.device_channels;
@@ -4430,9 +4546,12 @@ fn build_snapshot(
         loop_sections: default_loop_sections(),
         active_loop_section_id: Some("groove".into()),
         armed_loop_section_id: None,
+        active_loop_session_id: None,
+        active_loop_session_name: None,
         loop_switch_timing: LoopSwitchTiming::Instant,
         loop_transition_accent: true,
         routing_mode,
+        studio_stereo_monitor: false,
         device_name: device_name.to_string(),
         device_sample_rate: sample_rate,
         device_channels: channels,
@@ -4692,6 +4811,7 @@ mod tests {
         let shared_routing = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(base_song.clone(), sample_rate, producer);
 
@@ -4948,6 +5068,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song.clone(), sample_rate, producer);
         for d in ["/s1", "/s2", "/s3"] {
@@ -4974,6 +5095,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song.clone(), sample_rate, producer);
         // Demo song is 72 BPM (3.333 sec/bar); Verse starts at bar 5 (~13.33s)
@@ -4995,6 +5117,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song, sample_rate, producer);
         state.handle_command(
@@ -5050,35 +5173,83 @@ mod tests {
         // Expected stereo iem = (-0.6, -0.2)
 
         let mut out2 = [0.0_f32; 2];
-        route_bus_frame(frame, OutputRoutingMode::SplitLeftRight, master, &mut out2);
+        route_bus_frame(frame, OutputRoutingMode::SplitLeftRight, master, false, &mut out2);
         assert!((out2[0] - 0.25).abs() < 1e-6);
         assert!((out2[1] - (-0.4)).abs() < 1e-6);
 
-        route_bus_frame(frame, OutputRoutingMode::SplitClickLeftMusicRight, master, &mut out2);
+        route_bus_frame(frame, OutputRoutingMode::SplitClickLeftMusicRight, master, false, &mut out2);
         assert!((out2[0] - (-0.4)).abs() < 1e-6);
         assert!((out2[1] - 0.25).abs() < 1e-6);
 
         let mut out4 = [0.0_f32; 4];
-        route_bus_frame(frame, OutputRoutingMode::MultiOutStereo, master, &mut out4);
+        route_bus_frame(frame, OutputRoutingMode::MultiOutStereo, master, false, &mut out4);
         assert!((out4[0] - 0.4).abs() < 1e-6);
         assert!((out4[1] - 0.1).abs() < 1e-6);
         assert!((out4[2] - (-0.6)).abs() < 1e-6);
         assert!((out4[3] - (-0.2)).abs() < 1e-6);
 
-        route_bus_frame(frame, OutputRoutingMode::MultiOutClickLeftMusicRight, master, &mut out4);
+        route_bus_frame(frame, OutputRoutingMode::MultiOutClickLeftMusicRight, master, false, &mut out4);
         assert!((out4[0] - (-0.6)).abs() < 1e-6);
         assert!((out4[1] - (-0.2)).abs() < 1e-6);
         assert!((out4[2] - 0.4).abs() < 1e-6);
         assert!((out4[3] - 0.1).abs() < 1e-6);
 
         // Fallback on 2-channel devices preserves side preference
-        route_bus_frame(frame, OutputRoutingMode::MultiOutStereo, master, &mut out2);
+        route_bus_frame(frame, OutputRoutingMode::MultiOutStereo, master, false, &mut out2);
         assert!((out2[0] - 0.25).abs() < 1e-6);
         assert!((out2[1] - (-0.4)).abs() < 1e-6);
 
-        route_bus_frame(frame, OutputRoutingMode::MultiOutClickLeftMusicRight, master, &mut out2);
+        route_bus_frame(frame, OutputRoutingMode::MultiOutClickLeftMusicRight, master, false, &mut out2);
         assert!((out2[0] - (-0.4)).abs() < 1e-6);
         assert!((out2[1] - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_studio_stereo_monitor_routing() {
+        let frame = BusFrame {
+            music_l: 0.8,
+            music_r: 0.2,
+            iem_l: -0.6,
+            iem_r: -0.2,
+        };
+        let master = 0.5;
+        // music stereo = (0.4, 0.1), iem_mono = -0.4, click_center = -0.22
+        let mut out2 = [0.0_f32; 2];
+        route_bus_frame(
+            frame,
+            OutputRoutingMode::SplitClickLeftMusicRight,
+            master,
+            true,
+            &mut out2,
+        );
+        assert!((out2[0] - (0.4 - 0.22)).abs() < 1e-6);
+        assert!((out2[1] - (0.1 - 0.22)).abs() < 1e-6);
+        assert!((out2[0] - out2[1]).abs() > 0.2);
+
+        // Disabling stereo monitor restores strict Left=IEM / Right=Music mono split
+        route_bus_frame(
+            frame,
+            OutputRoutingMode::SplitClickLeftMusicRight,
+            master,
+            false,
+            &mut out2,
+        );
+        assert!((out2[0] - (-0.4)).abs() < 1e-6);
+        assert!((out2[1] - 0.25).abs() < 1e-6);
+
+        // 4-ch multichannel keeps dedicated stereo pairs intact even when monitor is enabled
+        let mut out4 = [0.0_f32; 4];
+        route_bus_frame(
+            frame,
+            OutputRoutingMode::MultiOutStereo,
+            master,
+            true,
+            &mut out4,
+        );
+        assert!((out4[0] - 0.4).abs() < 1e-6);
+        assert!((out4[1] - 0.1).abs() < 1e-6);
+        assert!((out4[2] - (-0.6)).abs() < 1e-6);
+        assert!((out4[3] - (-0.2)).abs() < 1e-6);
     }
 
     #[test]
@@ -5096,6 +5267,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song, sample_rate, producer);
         state.current_bpm = 120.0;
@@ -5157,6 +5329,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song_a.clone(), sample_rate, producer);
         state.song_cache.insert("/songs/a".into(), CacheEntry::Ready(song_a));
@@ -5220,6 +5393,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song, sample_rate, producer);
         state.handle_command(
@@ -5296,6 +5470,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song_a.clone(), sample_rate, producer);
         state.song_cache.insert("/songs/a".into(), CacheEntry::Ready(song_a));
@@ -5416,6 +5591,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song_a.clone(), sample_rate, producer);
         state.song_cache.insert("/songs/a".into(), CacheEntry::Ready(song_a));
@@ -5576,6 +5752,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song_a.clone(), sample_rate, producer);
         state.song_cache.insert("/songs/a".into(), CacheEntry::Ready(song_a));
@@ -5668,6 +5845,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song, sample_rate, producer);
         state.pad.enabled = false;
@@ -5718,6 +5896,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song, sample_rate, producer);
 
@@ -5844,6 +6023,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song, sample_rate, producer);
         assert_eq!(state.percussion.mode, crate::percussion_patterns::PercussionMode::Off);
@@ -5909,6 +6089,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song, sample_rate, producer);
         state.handle_command(EngineCommand::SetPercussionIemSend(0.0), &shared);
@@ -5986,6 +6167,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song_a, sample_rate, producer);
         state.setlist_items = vec![
@@ -6065,6 +6247,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song, sample_rate, producer);
 
@@ -6108,6 +6291,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
 
         state.handle_command(
@@ -6241,6 +6425,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song_a.clone(), sample_rate, producer);
         state.song_cache.insert("/songs/p1".into(), CacheEntry::Ready(song_a));
@@ -6376,6 +6561,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let snap = Arc::new(RwLock::new(build_snapshot(
             &song_a,
@@ -6496,6 +6682,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song, sample_rate, producer);
 
@@ -6533,6 +6720,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song_a.clone(), sample_rate, producer);
         state.song_cache.insert("/songs/a".into(), CacheEntry::Ready(song_a));
@@ -6647,6 +6835,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song_a.clone(), 44_100, producer);
         state
@@ -6735,6 +6924,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song, 44_100, producer);
         state.current_bpm = 120.0;
@@ -6762,6 +6952,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song, 48_000, producer);
         state.handle_command(EngineCommand::Play, &shared);
@@ -6838,6 +7029,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song, 48_000, producer);
         state.handle_command(EngineCommand::SetClickMuted(true), &shared);
@@ -6865,6 +7057,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song, sr, producer);
 
@@ -6985,6 +7178,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let mut state = MixerState::new_for_test(song, sr, producer);
 
@@ -7056,6 +7250,18 @@ mod tests {
         assert!(!state.pad.enabled);
         assert_eq!(
             state.percussion.active_loop_session_id.as_deref(),
+            Some("sunday-alujo")
+        );
+        let snap_arc = Arc::new(RwLock::new(build_snapshot(
+            &state.song,
+            "Test",
+            state.sample_rate,
+            2,
+            OutputRoutingMode::SplitLeftRight,
+        )));
+        state.publish_snapshot(&snap_arc, &shared);
+        assert_eq!(
+            snap_arc.read().unwrap().active_loop_session_id.as_deref(),
             Some("sunday-alujo")
         );
 
@@ -7214,6 +7420,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
 
         state.handle_command(
@@ -7359,6 +7566,7 @@ mod tests {
         let shared = Arc::new(RwLock::new(SharedRouting {
             mode: OutputRoutingMode::SplitLeftRight,
             master_gain: 1.0,
+            studio_stereo_monitor: false,
         }));
         let song = generate_demo_song(sr);
         let snap = Arc::new(RwLock::new(build_snapshot(
@@ -7387,5 +7595,148 @@ mod tests {
         // Beat 2 (continuous_beat = 1.0 of 3 beats) triggers step 4 of the 12-step 3/4 pattern
         state.percussion.advance_and_trigger_step_forced(1.0, 3, true);
         assert_eq!(state.percussion.current_step_in_cycle, Some(4));
+    }
+
+    #[test]
+    fn test_pad_off_with_stale_pad_lock_never_plays_drone() {
+        let sample_rate = 48_000;
+        let song = generate_demo_song(sample_rate);
+        let (producer, _consumer) = RingBuffer::<BusFrame>::new(4096);
+        let shared = Arc::new(RwLock::new(SharedRouting {
+            mode: OutputRoutingMode::SplitLeftRight,
+            master_gain: 1.0,
+            studio_stereo_monitor: false,
+        }));
+        let mut state = MixerState::new_for_test(song, sample_rate, producer);
+
+        let stale_lock = PadLockConfig {
+            enabled: true,
+            gain: 0.45,
+            preset_id: Some("melodic-horizon".into()),
+            preset_name: Some("Melodic Horizon".into()),
+            layers: vec![PadLayerConfig {
+                enabled: true,
+                archetype: crate::pad::PadVoiceArchetype::WarmAnalog,
+                register: crate::pad::PadRegister::Low,
+                tonality: crate::pad::PadTonality::OpenFifth,
+                gain: 0.8,
+            }],
+            brightness: 0.66,
+            shimmer: 0.54,
+            pan: 0.0,
+        };
+
+        state.setlist_items = vec![
+            SetlistItem {
+                song_id: "worship-off-stale".into(),
+                song_dir: None,
+                title: Some("Your Presence Is Heaven to Me".into()),
+                original_key: Some("G".into()),
+                base_bpm: Some(70.0),
+                base_click_mode: None,
+                key_shift_semitones: 0,
+                bpm_override: None,
+                click_mode: None,
+                transition_mode: TransitionMode::Manual,
+                crossfade_sec: 2.0,
+                ambient_pad_enabled: false,
+                pad_key_override: None,
+                pad_lock: Some(stale_lock.clone()),
+                slot_kind: SetlistSlotKind::PercussionGroove,
+                time_signature: Some([4, 4]),
+                ..Default::default()
+            },
+            SetlistItem {
+                song_id: "worship-on".into(),
+                song_dir: None,
+                title: Some("God I Look to You".into()),
+                original_key: Some("G".into()),
+                base_bpm: Some(70.0),
+                base_click_mode: None,
+                key_shift_semitones: 0,
+                bpm_override: None,
+                click_mode: None,
+                transition_mode: TransitionMode::Manual,
+                crossfade_sec: 2.0,
+                ambient_pad_enabled: true,
+                pad_key_override: None,
+                pad_lock: Some(stale_lock),
+                slot_kind: SetlistSlotKind::PercussionGroove,
+                time_signature: Some([4, 4]),
+                ..Default::default()
+            },
+        ];
+
+        // 1. Selecting & playing a slot with ambient_pad_enabled=false and stale pad_lock.enabled=true
+        // keeps pad disabled and produces zero drone audio while still preloading preset metadata.
+        state.handle_command(EngineCommand::SelectSetlistSlot(0), &shared);
+        assert!(!state.pad.enabled);
+        assert!(!state.pad.is_active());
+        assert_eq!(state.pad.preset_name(), "Melodic Horizon");
+        state.handle_command(EngineCommand::Play, &shared);
+        let _ = state.render_block(512);
+        assert!(!state.pad.enabled);
+        assert!(!state.pad.is_active());
+        assert_eq!(state.pad.next_stereo_sample(), (0.0, 0.0));
+        // With percussion muted and reset, the entire music bus must be silent (no leaking drone pad).
+        state.percussion.mode = PercussionMode::Off;
+        state.percussion.reset_transport();
+        let frames = state.render_block(512);
+        assert!(frames.iter().all(|f| f.music_l.abs() < 1e-6 && f.music_r.abs() < 1e-6));
+
+        // 2. Switching to slot 1 (ambient_pad_enabled=true) enables the locked pad.
+        state.handle_command(EngineCommand::SelectSetlistSlot(1), &shared);
+        assert!(state.pad.enabled);
+
+        // 3. Toggling slot 1's pad OFF via UpdateSetlistSlotConfig immediately disables live pad and syncs pad_lock.
+        state.handle_command(
+            EngineCommand::UpdateSetlistSlotConfig {
+                slot: 1,
+                title: None,
+                original_key: None,
+                time_signature: None,
+                key_shift_semitones: None,
+                bpm_override: None,
+                transition_mode: None,
+                crossfade_sec: None,
+                ambient_pad_enabled: Some(false),
+                pad_key_override: None,
+                pad_lock: None,
+                click_mode: None,
+                section_id: None,
+                percussion_lock: None,
+            },
+            &shared,
+        );
+        assert!(!state.pad.enabled);
+        assert!(!state.setlist_items[1].ambient_pad_enabled);
+        assert_eq!(
+            state.setlist_items[1].pad_lock.as_ref().map(|l| l.enabled),
+            Some(false)
+        );
+
+        // 4. Switching back to a pad-OFF slot without pad_lock also turns pad off.
+        state.setlist_items[0].pad_lock = None;
+        state.handle_command(EngineCommand::SetPadEnabled(true), &shared);
+        assert!(state.pad.enabled);
+        state.handle_command(EngineCommand::SelectSetlistSlot(0), &shared);
+        assert!(!state.pad.enabled);
+
+        // 5. BatchUpdateSetlistSlots syncs pad_lock.enabled across slots.
+        state.setlist_items[1].ambient_pad_enabled = true;
+        state.setlist_items[1].pad_lock.as_mut().unwrap().enabled = true;
+        state.handle_command(
+            EngineCommand::BatchUpdateSetlistSlots(SetlistBatchPatch {
+                slots: vec![1],
+                ambient_pad_enabled: Some(false),
+                ..Default::default()
+            }),
+            &shared,
+        );
+        assert!(!state.setlist_items[1].ambient_pad_enabled);
+        assert_eq!(
+            state.setlist_items[1].pad_lock.as_ref().map(|l| l.enabled),
+            Some(false)
+        );
     }
 }

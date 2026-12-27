@@ -57,6 +57,27 @@ fn default_sound_gain() -> f32 {
     0.9
 }
 
+fn default_layer_gain() -> f32 {
+    1.0
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SoundLayerSpec {
+    pub sample_path: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default = "default_layer_gain")]
+    pub gain: f32,
+    #[serde(default)]
+    pub pan: f32,
+    #[serde(default)]
+    pub delay_ms: f32,
+    #[serde(default)]
+    pub tune_semitones: f32,
+    #[serde(default)]
+    pub shaper: InstrumentSoundShaper,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedInstrumentSound {
     pub id: String,
@@ -78,6 +99,53 @@ pub struct SavedInstrumentSound {
     pub shaper: InstrumentSoundShaper,
     #[serde(default)]
     pub is_default_for_instrument: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<SoundLayerSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_variant: Option<HitVariant>,
+}
+
+fn default_pack_version() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SoundPackSoundEntry {
+    pub preset: SavedInstrumentSound,
+    pub wav_filename: String,
+    pub wav_base64: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SoundPackManifest {
+    pub format: String,
+    #[serde(default = "default_pack_version")]
+    pub version: u32,
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub sounds: Vec<SoundPackSoundEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SoundPackSummary {
+    pub path: String,
+    pub id: String,
+    pub name: String,
+    pub sound_count: usize,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SoundPackImportResult {
+    pub pack_name: String,
+    pub author: String,
+    pub imported_sounds: Vec<SavedInstrumentSound>,
+    pub created_kit: Option<PercussionKitInfo>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -519,37 +587,91 @@ fn synthesize_studio_one_shot(
                 (sl * env * 0.86, sr_v * env * 0.86)
             }
             PercussionInstrument::Claps => {
-                // 8-person stereo praise handclap ensemble with natural room scatter
-                let offsets_l = [0.000, 0.007, 0.013, 0.020, 0.028];
-                let offsets_r = [0.002, 0.009, 0.016, 0.023, 0.031];
+                // Distinct 4-variant stereo praise handclap ensemble with palm resonance
+                let (offsets_l, offsets_r, decay_rate, tail_rate, tail_gain, bp_mix, out_scale): (
+                    &[f32],
+                    &[f32],
+                    f32,
+                    f32,
+                    f32,
+                    f32,
+                    f32,
+                ) = match variant {
+                    HitVariant::Soft => (
+                        &[0.000, 0.005, 0.011],
+                        &[0.002, 0.007, 0.013],
+                        240.0,
+                        38.0,
+                        0.36,
+                        0.20,
+                        0.68,
+                    ),
+                    HitVariant::Accent => (
+                        &[0.000, 0.004, 0.009, 0.014, 0.020, 0.026],
+                        &[0.001, 0.006, 0.011, 0.017, 0.023, 0.029],
+                        145.0,
+                        15.0,
+                        1.05,
+                        0.32,
+                        1.02,
+                    ),
+                    HitVariant::Special => (
+                        // Pronounced double-clap flam for live fills & praise lifts
+                        &[0.000, 0.006, 0.012, 0.026, 0.032, 0.039],
+                        &[0.002, 0.008, 0.014, 0.028, 0.035, 0.042],
+                        160.0,
+                        14.0,
+                        0.96,
+                        0.29,
+                        0.96,
+                    ),
+                    HitVariant::Standard => (
+                        &[0.000, 0.006, 0.012, 0.019, 0.026],
+                        &[0.002, 0.008, 0.015, 0.022, 0.029],
+                        175.0,
+                        20.0,
+                        0.78,
+                        0.26,
+                        0.88,
+                    ),
+                };
                 let mut el = 0.0_f32;
                 let mut er = 0.0_f32;
-                for &o in &offsets_l {
+                for &o in offsets_l {
                     if t >= o {
-                        el += (-(t - o) * 170.0).exp() * 0.82;
+                        el += (-(t - o) * decay_rate).exp() * 0.85;
                     }
                 }
-                for &o in &offsets_r {
+                for &o in offsets_r {
                     if t >= o {
-                        er += (-(t - o) * 170.0).exp() * 0.82;
+                        er += (-(t - o) * decay_rate).exp() * 0.85;
                     }
                 }
-                if t >= 0.033 {
-                    let room_tail = (-(t - 0.033) * 18.0).exp() * 0.92;
+                let tail_start = if variant == HitVariant::Special { 0.044 } else { 0.030 };
+                if t >= tail_start {
+                    let room_tail = (-(t - tail_start) * tail_rate).exp() * tail_gain;
                     el += room_tail;
                     er += room_tail;
                 }
                 let nl = rng.next_f32();
                 let nr = rng.next_f32();
-                bp_l = bp_l * 0.74 + nl * 0.26;
-                bp_r = bp_r * 0.74 + nr * 0.26;
-                let fl = bp_l - hp_l * 0.79;
+                bp_l = bp_l * (1.0 - bp_mix) + nl * bp_mix;
+                bp_r = bp_r * (1.0 - bp_mix) + nr * bp_mix;
+                let fl = bp_l - hp_l * 0.78;
                 hp_l = bp_l;
-                let fr = bp_r - hp_r * 0.79;
+                let fr = bp_r - hp_r * 0.78;
                 hp_r = bp_r;
+                let body_freq = match variant {
+                    HitVariant::Soft => 195.0,
+                    HitVariant::Accent => 245.0,
+                    HitVariant::Special => 228.0,
+                    HitVariant::Standard => 218.0,
+                };
+                p1 = (p1 + body_freq * inv_sr).fract();
+                let body = (p1 * std::f32::consts::TAU).sin() * (-t * 75.0).exp() * 0.24;
                 (
-                    (fl * el.min(1.45) * 1.45).tanh() * 0.88,
-                    (fr * er.min(1.45) * 1.45).tanh() * 0.88,
+                    ((fl * el.min(1.55) * 1.55) + body).tanh() * out_scale,
+                    ((fr * er.min(1.55) * 1.55) + body).tanh() * out_scale,
                 )
             }
             PercussionInstrument::Clave => {
@@ -623,8 +745,13 @@ pub fn generate_studio_percussion_kit(
     for &inst in &ALL_PERCUSSION_INSTRUMENTS {
         covered.push(inst);
         for &var in &variants_to_generate {
-            // Only write Special where meaningful (HandDrums talking/log drum)
-            if var == HitVariant::Special && inst != PercussionInstrument::HandDrums {
+            // Write Special where meaningful (HandDrums talking/log drum & Claps double-clap flam)
+            if var == HitVariant::Special
+                && !matches!(
+                    inst,
+                    PercussionInstrument::HandDrums | PercussionInstrument::Claps
+                )
+            {
                 continue;
             }
             let (l, r) = synthesize_studio_one_shot(profile, inst, var, KIT_SAMPLE_RATE);
@@ -1005,7 +1132,9 @@ pub fn list_drum_loop_sessions(sessions_root: &Path) -> Vec<DrumLoopSessionPrese
     };
     for entry in rd.flatten() {
         let p = entry.path();
-        if p.extension().and_then(|s| s.to_str()) != Some("json") {
+        if !p.extension().and_then(|s| s.to_str()).is_some_and(|e| {
+            e.eq_ignore_ascii_case("json") || e.eq_ignore_ascii_case("psloop")
+        }) {
             continue;
         }
         if let Ok(raw) = fs::read_to_string(&p) {
@@ -1065,7 +1194,9 @@ pub fn list_percussion_loops(loops_root: &Path) -> Vec<CustomPercussionPattern> 
     };
     for entry in rd.flatten() {
         let p = entry.path();
-        if p.extension().and_then(|s| s.to_str()) != Some("json") {
+        if !p.extension().and_then(|s| s.to_str()).is_some_and(|e| {
+            e.eq_ignore_ascii_case("json") || e.eq_ignore_ascii_case("psloop")
+        }) {
             continue;
         }
         if let Ok(raw) = fs::read_to_string(&p) {
@@ -1163,62 +1294,73 @@ pub fn save_instrument_sound(
     sound.shaper = sound.shaper.clamped();
 
     // Render a reusable stereo 44.1 kHz one-shot WAV preview/asset from the sculpted sound.
-    let mut eng = PercussionEngine::new(KIT_SAMPLE_RATE);
-    eng.mode = PercussionMode::PercussionOnly;
-    eng.room_mix = 0.0;
-    eng.gain = 1.0;
-    eng.set_channel(
-        sound.instrument,
-        Some(true),
-        Some(1.0),
-        Some(0.0),
-        Some(sound.tune_semitones),
-        Some(sound.follow_song_key),
-        Some(sound.shaper),
-        Some(Some(sound.id.clone())),
-        Some(Some(sound.name.clone())),
-    );
-    if let Some(ref src_path) = sound.source_sample_path {
-        if !src_path.trim().is_empty() {
-            if let Ok(loaded) = load_single_instrument_sample(Path::new(src_path)) {
-                eng.set_instrument_sample(
-                    sound.instrument,
-                    Some(Arc::new(loaded)),
-                    Some(src_path.clone()),
-                );
+    let (left, right) = if !sound.layers.is_empty() {
+        let (l, r) = render_layered_sound_stereo(&sound)?;
+        let sources_dir = root.join("sources");
+        fs::create_dir_all(&sources_dir)?;
+        let layered_src = sources_dir.join(format!("{slug}-layered.wav"));
+        write_stereo_wav_16(&layered_src, KIT_SAMPLE_RATE, &l, &r)?;
+        sound.source_sample_path = Some(layered_src.to_string_lossy().to_string());
+        (l, r)
+    } else {
+        let mut eng = PercussionEngine::new(KIT_SAMPLE_RATE);
+        eng.mode = PercussionMode::PercussionOnly;
+        eng.room_mix = 0.0;
+        eng.gain = 1.0;
+        eng.set_channel(
+            sound.instrument,
+            Some(true),
+            Some(1.0),
+            Some(0.0),
+            Some(sound.tune_semitones),
+            Some(sound.follow_song_key),
+            Some(sound.shaper),
+            Some(Some(sound.id.clone())),
+            Some(Some(sound.name.clone())),
+        );
+        if let Some(ref src_path) = sound.source_sample_path {
+            if !src_path.trim().is_empty() {
+                if let Ok(loaded) = load_single_instrument_sample(Path::new(src_path)) {
+                    eng.set_instrument_sample(
+                        sound.instrument,
+                        Some(Arc::new(loaded)),
+                        Some(src_path.clone()),
+                    );
+                }
             }
         }
-    }
-    eng.trigger_preview(sound.instrument, HitVariant::Standard, 0.92);
+        eng.trigger_preview(sound.instrument, HitVariant::Standard, 0.92);
 
-    let max_frames = (KIT_SAMPLE_RATE as f32 * 1.5) as usize;
-    let mut left = Vec::with_capacity(max_frames / 2);
-    let mut right = Vec::with_capacity(max_frames / 2);
-    for _ in 0..max_frames {
-        let (l, r) = eng.next_stereo_sample(0);
-        left.push(l);
-        right.push(r);
-    }
+        let max_frames = (KIT_SAMPLE_RATE as f32 * 1.5) as usize;
+        let mut l_buf = Vec::with_capacity(max_frames / 2);
+        let mut r_buf = Vec::with_capacity(max_frames / 2);
+        for _ in 0..max_frames {
+            let (l, r) = eng.next_stereo_sample(0);
+            l_buf.push(l);
+            r_buf.push(r);
+        }
 
-    // Trim trailing silence while keeping a clean tail & gentle 10 ms fade-out.
-    let mut last_audible = left
-        .iter()
-        .zip(right.iter())
-        .rposition(|(&l, &r)| l.abs() > 0.0015 || r.abs() > 0.0015)
-        .unwrap_or(0);
-    let min_frames = (KIT_SAMPLE_RATE as usize / 20).min(max_frames);
-    last_audible = (last_audible + KIT_SAMPLE_RATE as usize / 50)
-        .max(min_frames)
-        .min(left.len());
-    left.truncate(last_audible);
-    right.truncate(last_audible);
-    let fade_len = (KIT_SAMPLE_RATE as usize / 100).min(left.len());
-    for i in 0..fade_len {
-        let idx = left.len() - fade_len + i;
-        let fade = 1.0 - (i as f32 / fade_len.max(1) as f32);
-        left[idx] *= fade;
-        right[idx] *= fade;
-    }
+        // Trim trailing silence while keeping a clean tail & gentle 10 ms fade-out.
+        let mut last_audible = l_buf
+            .iter()
+            .zip(r_buf.iter())
+            .rposition(|(&l, &r)| l.abs() > 0.0015 || r.abs() > 0.0015)
+            .unwrap_or(0);
+        let min_frames = (KIT_SAMPLE_RATE as usize / 20).min(max_frames);
+        last_audible = (last_audible + KIT_SAMPLE_RATE as usize / 50)
+            .max(min_frames)
+            .min(l_buf.len());
+        l_buf.truncate(last_audible);
+        r_buf.truncate(last_audible);
+        let fade_len = (KIT_SAMPLE_RATE as usize / 100).min(l_buf.len());
+        for i in 0..fade_len {
+            let idx = l_buf.len() - fade_len + i;
+            let fade = 1.0 - (i as f32 / fade_len.max(1) as f32);
+            l_buf[idx] *= fade;
+            r_buf[idx] *= fade;
+        }
+        (l_buf, r_buf)
+    };
 
     let wav_path = root.join(format!("{slug}.wav"));
     write_stereo_wav_16(&wav_path, KIT_SAMPLE_RATE, &left, &right)?;
@@ -1263,6 +1405,566 @@ pub fn delete_saved_instrument_sound(root: &Path, id: &str) -> Result<Vec<SavedI
         }
     }
     Ok(list_saved_instrument_sounds(root))
+}
+
+pub fn canonical_variant_filename(instrument: PercussionInstrument, variant: HitVariant) -> String {
+    format!("{}{}.wav", instrument.stem_slug(), variant.file_suffix())
+}
+
+fn apply_offline_shaper(left: &mut [f32], right: &mut [f32], shaper: InstrumentSoundShaper, sr: u32) {
+    let sh = shaper.clamped();
+    let len = left.len().min(right.len());
+    let mut lp_l = 0.0_f32;
+    let mut lp_r = 0.0_f32;
+    let inv_sr = 1.0 / sr.max(8000) as f32;
+    let total_dur = (len as f32 * inv_sr).max(0.02);
+
+    for i in 0..len {
+        let t = i as f32 * inv_sr;
+        let mut l = left[i];
+        let mut r = right[i];
+
+        if (sh.punch - 0.5).abs() > 0.01 && t < 0.02 {
+            let p_gain = if sh.punch < 0.5 {
+                let attack_sec = 0.001 + (0.5 - sh.punch) * 0.028;
+                (t / attack_sec).clamp(0.0, 1.0)
+            } else {
+                let boost = (sh.punch - 0.5) * 1.45;
+                1.0 + boost * (-t * 140.0).exp()
+            };
+            l *= p_gain;
+            r *= p_gain;
+        }
+
+        if sh.tone.abs() > 0.01 {
+            let alpha = if sh.tone < 0.0 {
+                (0.55 + sh.tone * 0.48).clamp(0.06, 0.55)
+            } else {
+                0.18
+            };
+            lp_l += alpha * (l - lp_l);
+            lp_r += alpha * (r - lp_r);
+            if sh.tone < 0.0 {
+                let amt = (-sh.tone).clamp(0.0, 1.0);
+                l = l * (1.0 - amt) + lp_l * amt;
+                r = r * (1.0 - amt) + lp_r * amt;
+            } else {
+                let amt = sh.tone * 0.95;
+                l += (l - lp_l) * amt;
+                r += (r - lp_r) * amt;
+            }
+        }
+
+        if sh.drive > 0.01 {
+            let k = 1.0 + sh.drive * 2.5;
+            let norm = (1.0 + sh.drive * 0.9).tanh().max(0.2);
+            l = (l * k).tanh() / norm;
+            r = (r * k).tanh() / norm;
+        }
+
+        if (sh.stereo_width - 1.0).abs() > 0.01 {
+            let mid = (l + r) * 0.5;
+            let side = (l - r) * 0.5 * sh.stereo_width;
+            l = (mid + side).clamp(-1.5, 1.5);
+            r = (mid - side).clamp(-1.5, 1.5);
+        }
+
+        let norm_t = (t / total_dur).clamp(0.0, 1.0);
+        if sh.decay < 0.99 {
+            let env = (1.0 - norm_t).powf(0.45 + (1.0 - sh.decay) * 1.4);
+            l *= env;
+            r *= env;
+        }
+
+        left[i] = l;
+        right[i] = r;
+    }
+}
+
+/// Blends multiple audio layers (with per-layer gain, pan, ms offset/flam, tune, and shaper)
+/// into a normalized stereo 44.1 kHz WAV buffer ready for audition or saving.
+pub fn render_layered_sound_stereo(sound: &SavedInstrumentSound) -> Result<(Vec<f32>, Vec<f32>)> {
+    let active_layers: Vec<&SoundLayerSpec> = sound
+        .layers
+        .iter()
+        .filter(|l| !l.sample_path.trim().is_empty())
+        .collect();
+    if active_layers.is_empty() {
+        return Err(AudioCoreError::Manifest(
+            "Add at least one layer with a valid audio sample path".into(),
+        ));
+    }
+
+    let mut mix_l: Vec<f32> = Vec::new();
+    let mut mix_r: Vec<f32> = Vec::new();
+
+    for layer in active_layers {
+        let loaded = load_single_instrument_sample(Path::new(layer.sample_path.trim()))?;
+        let sh = layer.shaper.clamped();
+        let src_len = loaded.left.len().min(loaded.right.len());
+        if src_len == 0 {
+            continue;
+        }
+        let start_frame = ((src_len as f32 * sh.trim_start) as usize).min(src_len.saturating_sub(1));
+        let end_frame = ((src_len as f32 * sh.trim_end) as usize)
+            .max((start_frame + 32).min(src_len))
+            .min(src_len);
+        let tune_ratio = 2.0_f64.powf((layer.tune_semitones as f64).clamp(-12.0, 12.0) / 12.0);
+        let step = (loaded.sample_rate.max(8000) as f64 / KIT_SAMPLE_RATE as f64) * tune_ratio;
+        let out_frames = (((end_frame.saturating_sub(start_frame)) as f64 / step.max(0.05))
+            .ceil() as usize)
+            .clamp(1, (KIT_SAMPLE_RATE as usize) * 2);
+
+        let mut layer_l = Vec::with_capacity(out_frames);
+        let mut layer_r = Vec::with_capacity(out_frames);
+        let mut pos = start_frame as f64;
+        for _ in 0..out_frames {
+            let idx = pos as usize;
+            if idx >= end_frame {
+                break;
+            }
+            let frac = (pos - idx as f64) as f32;
+            let next_idx = (idx + 1).min(end_frame.saturating_sub(1));
+            layer_l.push(loaded.left[idx] * (1.0 - frac) + loaded.left[next_idx] * frac);
+            layer_r.push(loaded.right[idx] * (1.0 - frac) + loaded.right[next_idx] * frac);
+            pos += step;
+        }
+
+        apply_offline_shaper(&mut layer_l, &mut layer_r, sh, KIT_SAMPLE_RATE);
+
+        let gain = if layer.gain.is_finite() {
+            layer.gain.clamp(0.0, 1.5)
+        } else {
+            1.0
+        };
+        let pan = if layer.pan.is_finite() {
+            layer.pan.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        let theta = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
+        let gl = theta.cos() * gain;
+        let gr = theta.sin() * gain;
+
+        let delay_frames = ((layer.delay_ms.clamp(0.0, 150.0) * 0.001) * KIT_SAMPLE_RATE as f32)
+            .round() as usize;
+        let needed = delay_frames + layer_l.len();
+        if mix_l.len() < needed {
+            mix_l.resize(needed, 0.0);
+            mix_r.resize(needed, 0.0);
+        }
+        for i in 0..layer_l.len() {
+            mix_l[delay_frames + i] += layer_l[i] * gl;
+            mix_r[delay_frames + i] += layer_r[i] * gr;
+        }
+    }
+
+    if mix_l.is_empty() {
+        return Err(AudioCoreError::Manifest(
+            "Layered blend produced no audio frames".into(),
+        ));
+    }
+
+    // Cap maximum duration at 2.0 s to keep live one-shots snappy.
+    let max_len = (KIT_SAMPLE_RATE as usize) * 2;
+    if mix_l.len() > max_len {
+        mix_l.truncate(max_len);
+        mix_r.truncate(max_len);
+    }
+
+    // Apply master shaper (including stereo width).
+    apply_offline_shaper(&mut mix_l, &mut mix_r, sound.shaper.clamped(), KIT_SAMPLE_RATE);
+
+    // Gentle peak normalization to 0.94 (or boost quiet blends toward 0.92).
+    let peak = mix_l
+        .iter()
+        .chain(mix_r.iter())
+        .fold(0.0_f32, |acc, &v| acc.max(v.abs()));
+    if peak > 0.94 {
+        let scale = 0.94 / peak;
+        for (l, r) in mix_l.iter_mut().zip(mix_r.iter_mut()) {
+            *l = (*l * scale).tanh();
+            *r = (*r * scale).tanh();
+        }
+    } else if peak > 1e-4 && peak < 0.50 {
+        let scale = (0.92 / peak).min(4.0);
+        for (l, r) in mix_l.iter_mut().zip(mix_r.iter_mut()) {
+            *l = (*l * scale).clamp(-0.94, 0.94);
+            *r = (*r * scale).clamp(-0.94, 0.94);
+        }
+    }
+
+    // Trim trailing silence while keeping a clean tail & smooth 12 ms fade-out.
+    let mut last_audible = mix_l
+        .iter()
+        .zip(mix_r.iter())
+        .rposition(|(&l, &r)| l.abs() > 0.0015 || r.abs() > 0.0015)
+        .unwrap_or(0);
+    let min_frames = (KIT_SAMPLE_RATE as usize / 20).min(mix_l.len());
+    last_audible = (last_audible + KIT_SAMPLE_RATE as usize / 50)
+        .max(min_frames)
+        .min(mix_l.len());
+    mix_l.truncate(last_audible);
+    mix_r.truncate(last_audible);
+
+    let fade_len = ((KIT_SAMPLE_RATE as usize * 12) / 1000).min(mix_l.len());
+    for i in 0..fade_len {
+        let idx = mix_l.len() - fade_len + i;
+        let fade = 1.0 - (i as f32 / fade_len.max(1) as f32);
+        mix_l[idx] *= fade;
+        mix_r[idx] *= fade;
+    }
+
+    Ok((mix_l, mix_r))
+}
+
+/// Renders a temporary stereo preview WAV for instant Loop Studio auditioning before saving.
+pub fn render_layered_preview_wav(root: &Path, sound: &SavedInstrumentSound) -> Result<String> {
+    fs::create_dir_all(root)?;
+    let (left, right) = render_layered_sound_stereo(sound)?;
+    let preview_path = root.join(".preview-blend.wav");
+    write_stereo_wav_16(&preview_path, KIT_SAMPLE_RATE, &left, &right)?;
+    Ok(preview_path.to_string_lossy().to_string())
+}
+
+/// Installs any audio file into a Percussion Kit's canonical variant slot as stereo 44.1 kHz WAV.
+pub fn install_sound_into_kit(
+    kit_dir: &Path,
+    instrument: PercussionInstrument,
+    variant: HitVariant,
+    source_wav_path: &Path,
+) -> Result<PercussionKitInfo> {
+    if !source_wav_path.exists() || !source_wav_path.is_file() {
+        return Err(AudioCoreError::Manifest(format!(
+            "Source audio file does not exist: {}",
+            source_wav_path.display()
+        )));
+    }
+    fs::create_dir_all(kit_dir)?;
+
+    let loaded = load_single_instrument_sample(source_wav_path)?;
+    let src_len = loaded.left.len().min(loaded.right.len());
+    if src_len == 0 {
+        return Err(AudioCoreError::Manifest("Source audio file is empty".into()));
+    }
+    let step = loaded.sample_rate.max(8000) as f64 / KIT_SAMPLE_RATE as f64;
+    let out_frames = ((src_len as f64 / step).ceil() as usize).max(1);
+    let mut left = Vec::with_capacity(out_frames);
+    let mut right = Vec::with_capacity(out_frames);
+    let mut pos = 0.0_f64;
+    for _ in 0..out_frames {
+        let idx = pos as usize;
+        if idx >= src_len {
+            break;
+        }
+        let frac = (pos - idx as f64) as f32;
+        let next_idx = (idx + 1).min(src_len.saturating_sub(1));
+        left.push(loaded.left[idx] * (1.0 - frac) + loaded.left[next_idx] * frac);
+        right.push(loaded.right[idx] * (1.0 - frac) + loaded.right[next_idx] * frac);
+        pos += step;
+    }
+
+    let filename = canonical_variant_filename(instrument, variant);
+    write_stereo_wav_16(&kit_dir.join(&filename), KIT_SAMPLE_RATE, &left, &right)?;
+
+    let meta_path = kit_dir.join("kit.json");
+    let meta = if let Ok(raw) = fs::read_to_string(&meta_path) {
+        serde_json::from_str::<KitMetadataFile>(&raw).ok()
+    } else {
+        None
+    }
+    .unwrap_or_else(|| {
+        let folder_name = kit_dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("custom-kit");
+        KitMetadataFile {
+            id: sanitize_slug(folder_name, "custom-kit"),
+            name: folder_name.to_string(),
+            profile: None,
+            sample_rate: KIT_SAMPLE_RATE,
+        }
+    });
+    if !meta_path.exists() {
+        let json = serde_json::to_string_pretty(&meta)
+            .map_err(|e| AudioCoreError::Manifest(format!("Failed to serialize kit.json: {e}")))?;
+        fs::write(&meta_path, json)?;
+    }
+
+    let mut sample_count = 0usize;
+    let mut covered = Vec::new();
+    if let Ok(rd) = fs::read_dir(kit_dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            let Some(ext) = p.extension().and_then(|e| e.to_str()) else {
+                continue;
+            };
+            if !matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "wav" | "mp3" | "flac" | "ogg"
+            ) {
+                continue;
+            }
+            sample_count += 1;
+            let stem = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if let Some((inst, _)) = match_filename_to_slot(&stem) {
+                if !covered.contains(&inst) {
+                    covered.push(inst);
+                }
+            }
+        }
+    }
+
+    Ok(PercussionKitInfo {
+        id: meta.id,
+        name: meta.name,
+        dir: kit_dir.to_string_lossy().to_string(),
+        sample_count,
+        instruments_covered: covered,
+    })
+}
+
+const B64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn base64_encode(input: &[u8]) -> String {
+    let mut out = String::with_capacity(((input.len() + 2) / 3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(B64_TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(B64_TABLE[((n >> 12) & 0x3F) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            B64_TABLE[((n >> 6) & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            B64_TABLE[(n & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+fn b64_val(b: u8) -> Option<u8> {
+    match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
+fn base64_decode(input: &str) -> Result<Vec<u8>> {
+    let cleaned: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if cleaned.len() % 4 != 0 {
+        return Err(AudioCoreError::Manifest(
+            "Invalid base64 payload length in sound pack".into(),
+        ));
+    }
+    let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
+    for chunk in cleaned.chunks_exact(4) {
+        let a = b64_val(chunk[0])
+            .ok_or_else(|| AudioCoreError::Manifest("Invalid base64 character".into()))?;
+        let b = b64_val(chunk[1])
+            .ok_or_else(|| AudioCoreError::Manifest("Invalid base64 character".into()))?;
+        let c_pad = chunk[2] == b'=';
+        let d_pad = chunk[3] == b'=';
+        let c = if c_pad {
+            0
+        } else {
+            b64_val(chunk[2])
+                .ok_or_else(|| AudioCoreError::Manifest("Invalid base64 character".into()))?
+        };
+        let d = if d_pad {
+            0
+        } else {
+            b64_val(chunk[3])
+                .ok_or_else(|| AudioCoreError::Manifest("Invalid base64 character".into()))?
+        };
+        let n = ((a as u32) << 18) | ((b as u32) << 12) | ((c as u32) << 6) | (d as u32);
+        out.push(((n >> 16) & 0xFF) as u8);
+        if !c_pad {
+            out.push(((n >> 8) & 0xFF) as u8);
+        }
+        if !d_pad {
+            out.push((n & 0xFF) as u8);
+        }
+    }
+    Ok(out)
+}
+
+/// Exports selected custom instrument sounds into a portable `.pspack.json` archive.
+pub fn export_sound_pack(
+    custom_root: &Path,
+    sound_ids: &[String],
+    pack_name: &str,
+    author: &str,
+    description: &str,
+    dest_path: &Path,
+) -> Result<SoundPackSummary> {
+    let available = list_saved_instrument_sounds(custom_root);
+    let wanted: Vec<SavedInstrumentSound> = if sound_ids.is_empty() {
+        available
+    } else {
+        available
+            .into_iter()
+            .filter(|s| sound_ids.iter().any(|id| id == &s.id))
+            .collect()
+    };
+    if wanted.is_empty() {
+        return Err(AudioCoreError::Manifest(
+            "No matching saved instrument sounds found to export".into(),
+        ));
+    }
+
+    let mut entries = Vec::with_capacity(wanted.len());
+    for mut preset in wanted {
+        let wav_path = if !preset.rendered_wav_path.trim().is_empty()
+            && Path::new(preset.rendered_wav_path.trim()).is_file()
+        {
+            PathBuf::from(preset.rendered_wav_path.trim())
+        } else if let Some(ref src) = preset.source_sample_path {
+            PathBuf::from(src.trim())
+        } else {
+            custom_root.join(format!("{}.wav", preset.id))
+        };
+        let bytes = fs::read(&wav_path)?;
+        let wav_filename = format!("{}.wav", preset.id);
+        // Strip machine-specific absolute paths in the portable manifest.
+        preset.source_sample_path = None;
+        preset.rendered_wav_path = String::new();
+        preset.layers.clear();
+        preset.is_default_for_instrument = false;
+        entries.push(SoundPackSoundEntry {
+            preset,
+            wav_filename,
+            wav_base64: base64_encode(&bytes),
+        });
+    }
+
+    let clean_name = if pack_name.trim().is_empty() {
+        "Psalm Stage Sound Pack".to_string()
+    } else {
+        pack_name.trim().to_string()
+    };
+    let id = sanitize_slug(&clean_name, "psalm-stage-sound-pack");
+    let manifest = SoundPackManifest {
+        format: "psalm-stage-sound-pack".to_string(),
+        version: 1,
+        id: id.clone(),
+        name: clean_name.clone(),
+        author: author.trim().to_string(),
+        description: description.trim().to_string(),
+        sounds: entries,
+    };
+
+    if let Some(parent) = dest_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    let json = serde_json::to_string_pretty(&manifest)
+        .map_err(|e| AudioCoreError::Manifest(format!("Failed to serialize sound pack: {e}")))?;
+    let size_bytes = json.len() as u64;
+    fs::write(dest_path, json)?;
+
+    Ok(SoundPackSummary {
+        path: dest_path.to_string_lossy().to_string(),
+        id,
+        name: clean_name,
+        sound_count: manifest.sounds.len(),
+        size_bytes,
+    })
+}
+
+/// Imports a portable `.pspack.json` sound pack into `CustomInstruments/` and optionally creates a Kit.
+pub fn import_sound_pack(
+    pack_path: &Path,
+    custom_root: &Path,
+    kits_root: &Path,
+    also_create_kit: bool,
+) -> Result<SoundPackImportResult> {
+    let raw = fs::read_to_string(pack_path)?;
+    let manifest: SoundPackManifest = serde_json::from_str(&raw)
+        .map_err(|e| AudioCoreError::Manifest(format!("Invalid sound pack JSON: {e}")))?;
+    if manifest.format != "psalm-stage-sound-pack" || manifest.version != 1 {
+        return Err(AudioCoreError::Manifest(format!(
+            "Unsupported sound pack format ({} v{})",
+            manifest.format, manifest.version
+        )));
+    }
+    if manifest.sounds.is_empty() {
+        return Err(AudioCoreError::Manifest("Sound pack contains no sounds".into()));
+    }
+
+    let sources_dir = custom_root.join("sources");
+    fs::create_dir_all(&sources_dir)?;
+
+    let max_bytes = 10 * 1024 * 1024;
+    let mut imported = Vec::with_capacity(manifest.sounds.len());
+    let mut created_kit: Option<PercussionKitInfo> = None;
+    let kit_dir = kits_root.join(sanitize_slug(&manifest.name, "imported-sound-pack"));
+
+    for entry in manifest.sounds {
+        let bytes = base64_decode(&entry.wav_base64)?;
+        if bytes.len() > max_bytes {
+            return Err(AudioCoreError::Manifest(format!(
+                "Sound '{}' exceeds 10 MB one-shot limit",
+                entry.preset.name
+            )));
+        }
+        if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+            return Err(AudioCoreError::Manifest(format!(
+                "Sound '{}' is not a valid RIFF/WAVE file",
+                entry.preset.name
+            )));
+        }
+
+        let slug = sanitize_slug(&entry.preset.id, "imported-sound");
+        let src_wav = sources_dir.join(format!("{slug}-src.wav"));
+        let ren_wav = custom_root.join(format!("{slug}.wav"));
+        fs::write(&src_wav, &bytes)?;
+        fs::write(&ren_wav, &bytes)?;
+
+        let mut sound = entry.preset;
+        sound.id = slug.clone();
+        sound.source_sample_path = Some(src_wav.to_string_lossy().to_string());
+        sound.rendered_wav_path = ren_wav.to_string_lossy().to_string();
+        sound.shaper = sound.shaper.clamped();
+        sound.is_default_for_instrument = false;
+
+        let json = serde_json::to_string_pretty(&sound).map_err(|e| {
+            AudioCoreError::Manifest(format!("Failed to serialize imported sound: {e}"))
+        })?;
+        fs::write(custom_root.join(format!("{slug}.json")), json)?;
+
+        if also_create_kit {
+            let var = sound.target_variant.unwrap_or(HitVariant::Standard);
+            created_kit = Some(install_sound_into_kit(&kit_dir, sound.instrument, var, &ren_wav)?);
+        }
+
+        imported.push(sound);
+    }
+
+    Ok(SoundPackImportResult {
+        pack_name: manifest.name,
+        author: manifest.author,
+        imported_sounds: imported,
+        created_kit,
+    })
 }
 
 /// Renders a custom or built-in drum loop into an isolated 9-stem Psalm Stage song bundle
@@ -1641,8 +2343,11 @@ mod tests {
                 drive: 0.18,
                 trim_start: 0.0,
                 trim_end: 1.0,
+                stereo_width: 1.0,
             },
             is_default_for_instrument: true,
+            layers: Vec::new(),
+            target_variant: None,
         };
         let list1 = save_instrument_sound(&tmp, sound1).expect("save sound1");
         assert_eq!(list1.len(), 1);
@@ -1667,6 +2372,8 @@ mod tests {
             pan: 0.0,
             shaper: InstrumentSoundShaper::default(),
             is_default_for_instrument: true,
+            layers: Vec::new(),
+            target_variant: None,
         };
         let list2 = save_instrument_sound(&tmp, sound2).expect("save sound2");
         assert_eq!(list2.len(), 2);
@@ -1680,6 +2387,214 @@ mod tests {
         assert_eq!(after_del.len(), 1);
         assert!(!tmp.join("lagos-gangan.json").exists());
         assert!(!tmp.join("lagos-gangan.wav").exists());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_layered_sound_render_and_save() {
+        let tmp = std::env::temp_dir().join(format!(
+            "psalm-stage-layered-sound-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+
+        let frames = (KIT_SAMPLE_RATE as usize * 15) / 100;
+        let l1: Vec<f32> = (0..frames)
+            .map(|i| ((i as f32 / KIT_SAMPLE_RATE as f32) * 1050.0 * std::f32::consts::TAU).sin() * (-(i as f32) / 1400.0).exp() * 0.7)
+            .collect();
+        let r1: Vec<f32> = l1.iter().map(|v| v * 0.8).collect();
+        let p1 = tmp.join("clap_a.wav");
+        write_stereo_wav_16(&p1, KIT_SAMPLE_RATE, &l1, &r1).unwrap();
+
+        let l2: Vec<f32> = (0..frames)
+            .map(|i| ((i as f32 / KIT_SAMPLE_RATE as f32) * 1520.0 * std::f32::consts::TAU).sin() * (-(i as f32) / 1800.0).exp() * 0.65)
+            .collect();
+        let r2 = l2.clone();
+        let p2 = tmp.join("clap_b.wav");
+        write_stereo_wav_16(&p2, KIT_SAMPLE_RATE, &l2, &r2).unwrap();
+
+        let layered = SavedInstrumentSound {
+            id: "super-clap".into(),
+            name: "Super Clap".into(),
+            instrument: PercussionInstrument::Claps,
+            source_sample_path: None,
+            rendered_wav_path: String::new(),
+            tune_semitones: 0.0,
+            follow_song_key: false,
+            gain: 1.0,
+            pan: 0.0,
+            shaper: InstrumentSoundShaper {
+                stereo_width: 1.25,
+                ..InstrumentSoundShaper::default()
+            },
+            is_default_for_instrument: false,
+            layers: vec![
+                SoundLayerSpec {
+                    sample_path: p1.to_string_lossy().to_string(),
+                    label: "Snap".into(),
+                    gain: 1.0,
+                    pan: -0.35,
+                    delay_ms: 0.0,
+                    tune_semitones: 0.0,
+                    shaper: InstrumentSoundShaper::default(),
+                },
+                SoundLayerSpec {
+                    sample_path: p2.to_string_lossy().to_string(),
+                    label: "Body".into(),
+                    gain: 0.9,
+                    pan: 0.35,
+                    delay_ms: 12.0,
+                    tune_semitones: 0.0,
+                    shaper: InstrumentSoundShaper::default(),
+                },
+            ],
+            target_variant: Some(HitVariant::Accent),
+        };
+
+        let list = save_instrument_sound(&tmp, layered).unwrap();
+        let saved = list.iter().find(|s| s.id == "super-clap").unwrap();
+        assert!(Path::new(&saved.rendered_wav_path).is_file());
+        assert!(saved.source_sample_path.as_deref().is_some_and(|p| Path::new(p).is_file()));
+        assert_eq!(saved.layers.len(), 2);
+
+        let (interleaved, sr) = decode_audio_to_stereo(Path::new(&saved.rendered_wav_path)).unwrap();
+        assert_eq!(sr, KIT_SAMPLE_RATE);
+        let peak = interleaved.iter().fold(0.0_f32, |a, &v| a.max(v.abs()));
+        assert!(peak > 0.3 && peak <= 0.98, "Unexpected layered peak: {peak}");
+        let mut stereo_diff = 0.0_f32;
+        for pair in interleaved.chunks_exact(2).take(1000) {
+            stereo_diff += (pair[0] - pair[1]).abs();
+        }
+        assert!(stereo_diff > 1.0, "Layered sound must preserve stereo separation");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_install_sound_into_kit_all_four_variants() {
+        let tmp = std::env::temp_dir().join(format!(
+            "psalm-stage-kit-install-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let kit_dir = tmp.join("my-kit");
+        fs::create_dir_all(&tmp).unwrap();
+
+        let mk_wav = |name: &str, freq: f32| {
+            let frames = 4096;
+            let buf: Vec<f32> = (0..frames)
+                .map(|i| ((i as f32 / KIT_SAMPLE_RATE as f32) * freq * std::f32::consts::TAU).sin() * 0.6)
+                .collect();
+            let p = tmp.join(name);
+            write_stereo_wav_16(&p, KIT_SAMPLE_RATE, &buf, &buf).unwrap();
+            p
+        };
+
+        for (var, name, freq) in [
+            (HitVariant::Standard, "std.wav", 800.0),
+            (HitVariant::Accent, "acc.wav", 1200.0),
+            (HitVariant::Soft, "sft.wav", 500.0),
+            (HitVariant::Special, "spc.wav", 1600.0),
+        ] {
+            let src = mk_wav(name, freq);
+            install_sound_into_kit(&kit_dir, PercussionInstrument::Claps, var, &src).unwrap();
+        }
+
+        let loaded = load_percussion_kit_from_dir(&kit_dir).unwrap();
+        let mut peaks = Vec::new();
+        for var in [
+            HitVariant::Standard,
+            HitVariant::Accent,
+            HitVariant::Soft,
+            HitVariant::Special,
+        ] {
+            let s = loaded
+                .resolve(PercussionInstrument::Claps, var, 0)
+                .expect("variant should resolve");
+            peaks.push(s.left[10]);
+        }
+        assert!(peaks.windows(2).all(|w| (w[0] - w[1]).abs() > 0.01));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_sound_pack_export_and_import_roundtrip() {
+        let tmp = std::env::temp_dir().join(format!(
+            "psalm-stage-pack-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let src_custom = tmp.join("src_custom");
+        let dst_custom = tmp.join("dst_custom");
+        let dst_kits = tmp.join("dst_kits");
+        fs::create_dir_all(&src_custom).unwrap();
+
+        let s1 = SavedInstrumentSound {
+            id: "pack-clap-normal".into(),
+            name: "Pack Clap Normal".into(),
+            instrument: PercussionInstrument::Claps,
+            source_sample_path: None,
+            rendered_wav_path: String::new(),
+            tune_semitones: 0.0,
+            follow_song_key: false,
+            gain: 1.0,
+            pan: 0.0,
+            shaper: InstrumentSoundShaper::default(),
+            is_default_for_instrument: false,
+            layers: Vec::new(),
+            target_variant: Some(HitVariant::Standard),
+        };
+        let s2 = SavedInstrumentSound {
+            id: "pack-clap-accent".into(),
+            name: "Pack Clap Accent".into(),
+            instrument: PercussionInstrument::Claps,
+            source_sample_path: None,
+            rendered_wav_path: String::new(),
+            tune_semitones: 1.0,
+            follow_song_key: false,
+            gain: 1.0,
+            pan: 0.0,
+            shaper: InstrumentSoundShaper::default(),
+            is_default_for_instrument: false,
+            layers: Vec::new(),
+            target_variant: Some(HitVariant::Accent),
+        };
+        save_instrument_sound(&src_custom, s1).unwrap();
+        save_instrument_sound(&src_custom, s2).unwrap();
+
+        let pack_file = tmp.join("lagos-claps.pspack");
+        let summary = export_sound_pack(
+            &src_custom,
+            &[],
+            "Lagos Claps Pack",
+            "Dayo",
+            "Stereo gospel clap pack",
+            &pack_file,
+        )
+        .unwrap();
+        assert_eq!(summary.sound_count, 2);
+        assert!(pack_file.is_file());
+
+        let result = import_sound_pack(&pack_file, &dst_custom, &dst_kits, true).unwrap();
+        assert_eq!(result.imported_sounds.len(), 2);
+        let kit = result.created_kit.expect("kit should be created");
+        assert!(Path::new(&kit.dir).is_dir());
+
+        let listed = list_saved_instrument_sounds(&dst_custom);
+        assert_eq!(listed.len(), 2);
+        let orig_wav = fs::read(src_custom.join("pack-clap-normal.wav")).unwrap();
+        let imp_wav = fs::read(dst_custom.join("pack-clap-normal.wav")).unwrap();
+        assert_eq!(orig_wav, imp_wav);
+
+        let loaded_kit = load_percussion_kit_from_dir(Path::new(&kit.dir)).unwrap();
+        assert!(loaded_kit.resolve(PercussionInstrument::Claps, HitVariant::Standard, 0).is_some());
+        assert!(loaded_kit.resolve(PercussionInstrument::Claps, HitVariant::Accent, 0).is_some());
         let _ = fs::remove_dir_all(&tmp);
     }
 }

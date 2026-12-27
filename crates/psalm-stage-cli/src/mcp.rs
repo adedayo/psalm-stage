@@ -1717,7 +1717,7 @@ mod tests {
             }),
         )
         .unwrap();
-        assert_eq!(kit["sample_count"], 61);
+        assert_eq!(kit["sample_count"], 62);
 
         let exported = dispatch_tool_call(
             &manager,

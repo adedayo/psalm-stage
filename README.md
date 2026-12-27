@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/Angular-22_Zoneless-red?logo=angular" alt="Angular 22" />
   <img src="https://img.shields.io/badge/Tauri-v2_Desktop-blue?logo=tauri" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/License-BSD_3--Clause-blue.svg" alt="BSD 3-Clause License" />
-  <img src="https://img.shields.io/badge/Tests-153_Passing-brightgreen" alt="Tests Passing" />
+  <img src="https://img.shields.io/badge/Tests-214_Passing-brightgreen" alt="Tests Passing" />
   <img src="https://img.shields.io/badge/DSP_Latency-0_ms_Native-purple" alt="Zero Latency Native" />
 </p>
 
@@ -78,6 +78,7 @@ For detailed packaging architecture, automated CI/CD release builds, and enterpr
 | <img src="docs/assets/screenshots/midi-assign-mode.png" alt="MIDI Assign Mode with Rotary Dials" width="410" /> | <img src="docs/assets/screenshots/tonic-pad-studio.png" alt="Tonic Pad Studio" width="410" /> |
 | <img src="docs/assets/screenshots/setlist-studio.png" alt="Setlist Studio" width="410" /> | <img src="docs/assets/screenshots/loop-studio.png" alt="Loop Studio" width="410" /> |
 | <img src="docs/assets/screenshots/import-workbench.png" alt="Import Workbench & IEM Cues" width="410" /> | <img src="docs/assets/screenshots/drum-loop-session.png" alt="Drum Loop Session with Quiet, Groove, Build, and Full Sections" width="410" /> |
+| <img src="docs/assets/screenshots/sound-designer.png" alt="Sound Designer with Stereo Monitor L/R, Multi-Layer Blender, and Save to Kit" width="410" /> | **Sound Designer & Portable Packs**: Stereo L/R monitoring, M/S stereo width, distinct hit variants, up to 4-layer blending, Save to Kit Variant, and shareable `.pspack` bundles. |
 
 ### Core Architectural Invariants:
 * **Zero-Latency Native Streaming**: When playing at native tempo and key (0 semitones shift), the audio engine completely bypasses STFT phase-vocoder spectral processing. Audio streams bit-perfect from memory with zero latency and zero transient smearing.
@@ -93,8 +94,9 @@ For detailed packaging architecture, automated CI/CD release builds, and enterpr
 * **Dynamic Time Stretching & Transposition**: Real-time tempo adjustment (BPM) and harmonic transposition ($\pm 12$ semitones) via Signalsmith Stretch.
 * **Intelligent Pitch-Preserving Stems**: Stems marked `"pitched": false` (drums, percussion, clicks, verbal guide cues) remain unshifted when transposing song keys, preventing snare distortion or unnatural vocal artifacts.
 * **Quantized Section Navigation**: Jump to any section (Intro, Verse, Chorus, Bridge, Outro) quantized to the **Next Bar** downbeat or **End of Section**.
-* **Unified Loop Studio, Editable Instrument Sounds & Instant Attachment**: Browse, create, edit, duplicate, and safely delete loops in a clean two-pane **Loop Studio** with progressive disclosure (`Sound & Mix`, `Quick Tools`, `Export WAV`), 1-click `Auto-Build Sections`, an inline **Instrument Sound Editor** (`Tone`, `Decay`, `Punch`, `Drive`, `Tune`, `WAV/MP3` + trim, reusable saved defaults per instrument), and **`Attach to Setlist`** for specific songs, the entire setlist, or new standalone Loop Songs.
-* **Unsaved Changes Tracking & Zero-Popup `Save Changes`**: Edits to loops, setlists, and song arrangements display an **Unsaved changes** badge (and tab dot) with a highlighted **`Save Changes`** button (`Cmd/Ctrl+S`) that overwrites in place with no popup. Use **`Save As...`** anytime to save a duplicate copy.
+* **Unified Loop Studio, Fit-All-4-Bars, Stereo Sound Designer & Sound Packs**: Browse, create, edit, duplicate, and safely delete loops in a clean two-pane **Loop Studio** with progressive disclosure (`Sound & Mix`, `Quick Tools`, `Export WAV`), 1-click `Auto-Build Sections`, a **Fit-All-4-Bars** sequencer view (`All 4B` with clickable bar rulers, alternating beat shading, and automatic sidebar collapse/restore), **Stereo Monitor (`L/R`)**, distinct `Normal`/`Accent`/`Soft`/`Special` hit variants, a **Multi-Layer Sound Blender**, **Save to Kit Variant**, and OS-associated plain-JSON formats (`.pspack` sound packs, `.psset` setlists, `.psloop` drum loops) alongside `.json`.
+* **Unsaved Changes Tracking, Undo/Redo & Drawer Dismissal**: Edits to loops, setlists, and song arrangements display an **Unsaved changes** badge (and tab dot) with a highlighted **`Save Changes`** button (`Cmd/Ctrl+S`) that overwrites in place with no popup. Use **`Save As...`** anytime to save a duplicate copy, **`Cmd/Ctrl+Z` / `Shift+Cmd/Ctrl+Z`** (`Ctrl+Y`) to undo or redo recent loop and setlist edits, and **`Esc`** or click-outside to dismiss open creation/option drawers.
+* **Live Lock Stage Shield**: Engaging Live Lock enters native full screen, keeps the screen awake, locks out editing tabs, and protects FoH audio with macOS CoreAudio Exclusive Hardware Lock (Hog Mode), system/browser audio diversion to a muted fallback device, system alert muting, and optional Focus/Do Not Disturb shortcut hooks.
 * **Drum Loop Sessions (`Quiet` / `Groove` / `Build` / `Full`)**: Run standalone percussion/drum loop sessions that repeat continuously until stopped, with **Instant** (phase-locked, zero metronome break) or **Next Bar** section switching, optional Beat-1 transition cymbal accent, inline section customization, and direct MIDI Learn on every pad.
 * **Seamless Infinite Looping**: Toggle infinite loop (`L` or MIDI footswitch) on any active section with equal-power crossfade boundaries to extend ministry or prayer times indefinitely.
 * **Universal 2-Output Split L/R & Multi-Bus Matrix**:
@@ -184,6 +186,11 @@ Detailed wiring diagrams and multi-channel stage configurations are documented i
 | **`Space`** | Play / Stop | Starts playback or stops immediately |
 | **`L`** | Toggle Loop | Arms active section to loop infinitely when reaching end bar |
 | **`1` – `9`** | Queue Section #1–#9 | Quantized jump to Section 1 through 9 |
+| **`P`** | Toggle Tonic Pad | Turns the ambient Tonic Pad on or off even while transport is stopped |
+| **`M`** | Mute / Unmute Click | Silences or restores the live metronome click in IEMs immediately |
+| **`Cmd/Ctrl + S`** | Save Changes | Overwrites the active loop, setlist, or arrangement in place |
+| **`Cmd/Ctrl + Z` / `Shift + Cmd/Ctrl + Z`** | Undo / Redo | Steps backward or forward through recent loop or setlist edits |
+| **`Esc`** | Dismiss Drawer | Closes open creation or option drawers and discards drafts |
 
 ### Hardware MIDI Controllers & Keyboards
 1. **Zero-Config Auto-Connect**: Plug in your USB MIDI keyboard (e.g. M-Audio Oxygen, Arturia KeyLab, Novation Launchkey) or stage pedalboard (Morningstar MC6, Line 6 Helix, Hotone Ampero). Psalm Stage **auto-detects and connects** immediately in **Omni Mode** (listening to all connected inputs simultaneously).
@@ -261,10 +268,10 @@ npm run package
 
 ### Running Test Suites
 ```bash
-# Run all 25 Rust audio core unit tests
+# Run all 138 Rust workspace unit tests
 cargo test --workspace
 
-# Run all 7 Angular frontend unit tests
+# Run all 76 Angular frontend unit tests
 npx ng test --watch=false
 
 # Run Angular production build verification

@@ -26,9 +26,11 @@ Because Psalm Stage is distributed free without a paid Apple Developer subscript
 - Run the 1-line installer (`curl -fsSL https://raw.githubusercontent.com/adedayo/psalm-stage/main/install.sh | bash`), **or**
 - Go to **System Settings → Privacy & Security** after your first launch attempt and click **Open Anyway**.
 
-### Audio Glitches or Dropouts on Stage
+### Audio Glitches, Dropouts, or Browser/Notification Sounds in FoH
 - Always plug the laptop into AC wall power (battery mode aggressively throttles CPU frequencies).
-- Engage **Live Lock** before the service starts to keep the screen awake and lock out heavy editing tabs.
+- Engage **Live Lock** before the service starts to keep the screen awake, enter full screen, and lock out heavy editing tabs.
+- On macOS, **Live Lock** automatically pins Psalm Stage to your active hardware output, engages **CoreAudio Exclusive Hardware Lock (Hog Mode)**, diverts macOS system and browser audio to a muted fallback device, and silences system alert sounds. Use a dedicated USB audio interface (or a virtual sink such as BlackHole) so macOS has a separate fallback device to divert stray browser or Teams audio away from the house PA.
+- To silence visual macOS notifications without granting any permissions, open **System Settings → Focus → Do Not Disturb → Add Schedule → App → Psalm Stage**, or configure optional **Live Lock On/Off Shortcuts** in the Live Lock shield popover.
 
 ### `yt-dlp` or `ffmpeg` Not Found in Import Workbench
 Open **Import Workbench → Optional Toolchain Setup**, click **Re-Scan**, or click **Browse…** to point directly to the installed binary. See [Import Workbench & Song Bundles](/psalm-stage/workbench/import-and-stems/).

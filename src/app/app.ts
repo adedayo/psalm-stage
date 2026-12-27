@@ -183,6 +183,18 @@ export class App {
     this.initialUiSession.workbenchTargetDir,
   );
   protected readonly liveLock = signal(false);
+  protected readonly liveShieldPopoverOpen = signal(false);
+  protected readonly liveShieldWarningDismissed = signal(false);
+  protected readonly liveShieldTooltip = computed(() => {
+    if (!this.liveLock()) {
+      return 'Lock editing controls, enter full screen, keep screen awake, and isolate FoH audio';
+    }
+    const status = this.stage.liveShieldStatus();
+    if (status.summary.length > 0) {
+      return `Live Lock active: ${status.summary.join(' • ')}`;
+    }
+    return 'Live Lock active: editing locked and screen kept awake (screensaver / lock screen prevented)';
+  });
   protected readonly customFolderPath = signal(this.initialUiSession.customFolderPath);
   protected readonly soloedStageStems = signal<string[]>([]);
   private preSoloStageMuted: Record<string, boolean> | null = null;
@@ -444,6 +456,23 @@ export class App {
 
   @HostListener('window:keydown', ['$event'])
   protected onGlobalKeydown(ev: KeyboardEvent): void {
+    if (ev.key === 'Escape') {
+      if (this.liveSaveAsOpen()) {
+        ev.preventDefault();
+        this.liveSaveAsOpen.set(false);
+        return;
+      }
+      if (this.newSetlistDrawerOpen()) {
+        ev.preventDefault();
+        this.newSetlistDrawerOpen.set(false);
+        return;
+      }
+      if (this.addSlotDrawerOpen()) {
+        ev.preventDefault();
+        this.addSlotDrawerOpen.set(false);
+        return;
+      }
+    }
     if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 's') {
       if (this.songEditorOpen()) {
         ev.preventDefault();
@@ -467,6 +496,19 @@ export class App {
       (this.workspaceMode() !== 'stage' && this.workspaceMode() !== 'loops')
     ) {
       return;
+    }
+    if (this.workspaceMode() === 'stage' && !this.liveLock() && (ev.metaKey || ev.ctrlKey)) {
+      const k = ev.key.toLowerCase();
+      if (k === 'z' && !ev.shiftKey) {
+        ev.preventDefault();
+        void this.stage.undoSetlist();
+        return;
+      }
+      if ((k === 'z' && ev.shiftKey) || (ev.ctrlKey && k === 'y')) {
+        ev.preventDefault();
+        void this.stage.redoSetlist();
+        return;
+      }
     }
     if (ev.code === 'Space') {
       ev.preventDefault();
@@ -514,11 +556,48 @@ export class App {
   protected onLiveLockChange(locked: boolean): void {
     this.liveLock.set(locked);
     this.stage.liveLockActive.set(locked);
-    void this.stage.setLiveKeepAwake(locked);
+    this.liveShieldWarningDismissed.set(false);
+    void this.stage.setLiveLockMode(locked);
     if (locked) {
       this.loopStudioTargetSlot.set(null);
       this.workspaceMode.set('stage');
     }
+  }
+
+  protected toggleLiveShieldPopover(): void {
+    this.liveShieldPopoverOpen.update((open) => !open);
+  }
+
+  protected closeLiveShieldPopover(): void {
+    this.liveShieldPopoverOpen.set(false);
+  }
+
+  protected dismissLiveShieldWarning(): void {
+    this.liveShieldWarningDismissed.set(true);
+  }
+
+  protected toggleLiveShieldOption(
+    key:
+      | 'fullscreen'
+      | 'isolate_foh_audio'
+      | 'exclusive_device_lock'
+      | 'mute_system_alerts'
+      | 'suppress_notifications',
+    value: boolean,
+  ): void {
+    const current = this.stage.liveShieldConfig();
+    void this.stage.saveLiveShieldConfig({ ...current, [key]: value });
+  }
+
+  protected updateLiveShieldShortcut(
+    key: 'macos_dnd_on_shortcut' | 'macos_dnd_off_shortcut',
+    value: string,
+  ): void {
+    const current = this.stage.liveShieldConfig();
+    void this.stage.saveLiveShieldConfig({
+      ...current,
+      [key]: value.trim() ? value : null,
+    });
   }
 
   protected openSongDirInWorkbench(dir: string): void {

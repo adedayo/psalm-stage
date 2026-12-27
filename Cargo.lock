@@ -2930,6 +2930,7 @@ dependencies = [
 name = "psalm-stage"
 version = "0.4.0"
 dependencies = [
+ "cpal",
  "log",
  "midir",
  "psalm-audio-core",

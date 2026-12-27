@@ -150,6 +150,14 @@ async function main() {
     await page.getByTestId('loop-lib-tab-my').click();
     await saveShot(page, 'loop-studio.png');
 
+    // 4b. Power Sound Designer (Stereo Monitor L/R, Width slider, Layer Blender, Save to Kit)
+    await page.getByTestId('loop-rack-more-Claps').click();
+    await page.getByTestId('inst-sound-layers-panel-Claps').waitFor({ state: 'visible', timeout: 5000 });
+    await page.getByTestId('inst-sound-add-layer-btn-Claps').click();
+    await page.getByTestId('inst-sound-add-layer-btn-Claps').click();
+    await page.getByTestId('inst-sound-layers-panel-Claps').scrollIntoViewIfNeeded();
+    await saveShot(page, 'sound-designer.png');
+
     // 5. Setlist Studio (showcase adding a backing-track-free Loop Song + Loop Library tab)
     await page.getByRole('button', { name: 'Setlist Studio', exact: true }).click();
     await page.getByRole('button', { name: '+ Add to Set', exact: true }).first().click();

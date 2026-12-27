@@ -26,3 +26,6 @@ log = "0.4"
 tauri = { version = "2.12.5", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-log = "2"
+
+[dev-dependencies]
+cpal = "0.15"

@@ -4510,4 +4510,554 @@ describe('App', () => {
     expect(ganganCh?.sound_preset_id).toBe(savedId);
     expect(ganganCh?.tune_semitones).toBe(1);
   });
+
+  it('engages Live Lock Stage Shield status badges and releases cleanly on unlock', async () => {
+    const fixture = TestBed.createComponent(App);
+    const service = TestBed.inject(PsalmStageService);
+    const host = fixture.nativeElement as HTMLElement;
+    const app = fixture.componentInstance as unknown as {
+      onLiveLockChange: (locked: boolean) => void;
+    };
+    fixture.detectChanges();
+
+    const activeStatus = {
+      active: true,
+      screen_awake: true,
+      fullscreen_active: true,
+      exclusive_foh_lock: true,
+      system_audio_diverted: true,
+      diverted_to_device: 'MacBook Pro Speakers',
+      system_alerts_muted: true,
+      notifications_suppressed: true,
+      summary: ['Screen kept awake', 'Full screen active', 'Exclusive CoreAudio FoH lock active'],
+      warnings: [],
+    };
+    const offStatus = {
+      active: false,
+      screen_awake: false,
+      fullscreen_active: false,
+      exclusive_foh_lock: false,
+      system_audio_diverted: false,
+      diverted_to_device: null,
+      system_alerts_muted: false,
+      notifications_suppressed: false,
+      summary: [],
+      warnings: [],
+    };
+
+    const setModeSpy = vi.spyOn(service, 'setLiveLockMode').mockImplementation(async (enabled) => {
+      const next = enabled ? activeStatus : offStatus;
+      service.liveShieldStatus.set(next);
+      service.screenWakeLockActive.set(enabled && next.screen_awake);
+      return next;
+    });
+
+    app.onLiveLockChange(true);
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(setModeSpy).toHaveBeenCalledWith(true);
+    expect(host.querySelector('[data-testid="live-wake-lock-badge"]')?.textContent).toContain(
+      'Screen Awake',
+    );
+    expect(host.querySelector('[data-testid="live-foh-shield-badge"]')?.textContent).toContain(
+      'FoH Isolated',
+    );
+
+    app.onLiveLockChange(false);
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(setModeSpy).toHaveBeenCalledWith(false);
+    expect(host.querySelector('[data-testid="live-wake-lock-badge"]')).toBeNull();
+    expect(host.querySelector('[data-testid="live-foh-shield-badge"]')).toBeNull();
+
+    setModeSpy.mockRestore();
+  });
+
+  it('opens the Live Shield popover and toggles preferences in liveShieldConfig', async () => {
+    const fixture = TestBed.createComponent(App);
+    const service = TestBed.inject(PsalmStageService);
+    const host = fixture.nativeElement as HTMLElement;
+    fixture.detectChanges();
+
+    const shieldBtn = host.querySelector(
+      '[data-testid="live-shield-settings-btn"]',
+    ) as HTMLButtonElement;
+    expect(shieldBtn).toBeTruthy();
+    shieldBtn.click();
+    fixture.detectChanges();
+
+    const popover = host.querySelector('[data-testid="live-shield-popover"]');
+    expect(popover).toBeTruthy();
+
+    const initial = service.liveShieldConfig();
+    expect(initial.fullscreen).toBe(true);
+    expect(initial.isolate_foh_audio).toBe(true);
+    expect(initial.exclusive_device_lock).toBe(true);
+    expect(initial.mute_system_alerts).toBe(true);
+
+    const toggleCheckbox = (testId: string) => {
+      const input = host.querySelector(`[data-testid="${testId}"]`) as HTMLInputElement;
+      expect(input).toBeTruthy();
+      input.checked = !input.checked;
+      input.dispatchEvent(new Event('change'));
+      fixture.detectChanges();
+    };
+
+    toggleCheckbox('live-shield-opt-fullscreen');
+    toggleCheckbox('live-shield-opt-isolate');
+    toggleCheckbox('live-shield-opt-exclusive');
+    toggleCheckbox('live-shield-opt-alerts');
+
+    const updated = service.liveShieldConfig();
+    expect(updated.fullscreen).toBe(false);
+    expect(updated.isolate_foh_audio).toBe(false);
+    expect(updated.exclusive_device_lock).toBe(false);
+    expect(updated.mute_system_alerts).toBe(false);
+  });
+
+  it('enables Stereo Monitor in Loop Studio, supports Layer Blender, Save to Kit, and Sound Packs drawer', async () => {
+    const fixture = TestBed.createComponent(App);
+    const service = TestBed.inject(PsalmStageService);
+    const host = fixture.nativeElement as HTMLElement;
+    fixture.detectChanges();
+
+    expect(service.snapshot().studio_stereo_monitor).toBe(false);
+
+    // Navigate to Loop Studio -> Stereo Monitor turns ON automatically
+    (host.querySelector('[data-testid="workspace-tab-loops"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(service.snapshot().studio_stereo_monitor).toBe(true);
+    const monitorBtn = host.querySelector(
+      '[data-testid="loop-studio-stereo-monitor-btn"]',
+    ) as HTMLButtonElement;
+    expect(monitorBtn).toBeTruthy();
+    expect(monitorBtn.textContent).toContain('Stereo Monitor: L/R');
+
+    // Manual toggle switches between Stereo Monitor L/R and Stage Split
+    monitorBtn.click();
+    fixture.detectChanges();
+    expect(service.snapshot().studio_stereo_monitor).toBe(false);
+    expect(monitorBtn.textContent).toContain('Stage Split');
+    monitorBtn.click();
+    fixture.detectChanges();
+    expect(service.snapshot().studio_stereo_monitor).toBe(true);
+
+    // Open Claps Sound Editor and verify Width slider, Layer Blender & Save to Kit
+    const clapsMoreBtn = host.querySelector(
+      '[data-testid="loop-rack-more-Claps"]',
+    ) as HTMLButtonElement;
+    expect(clapsMoreBtn).toBeTruthy();
+    clapsMoreBtn.click();
+    fixture.detectChanges();
+
+    expect(host.querySelector('[data-testid="inst-sound-width-slider-Claps"]')).toBeTruthy();
+    expect(host.querySelector('[data-testid="inst-sound-layers-panel-Claps"]')).toBeTruthy();
+    expect(host.querySelector('[data-testid="inst-sound-kit-variant-select-Claps"]')).toBeTruthy();
+    expect(host.querySelector('[data-testid="inst-sound-install-kit-btn-Claps"]')).toBeTruthy();
+
+    // Add a layer and audition blend
+    const addLayerBtn = host.querySelector(
+      '[data-testid="inst-sound-add-layer-btn-Claps"]',
+    ) as HTMLButtonElement;
+    addLayerBtn.click();
+    fixture.detectChanges();
+    const auditionBtn = host.querySelector(
+      '[data-testid="inst-sound-audition-blend-btn-Claps"]',
+    ) as HTMLButtonElement;
+    expect(auditionBtn).toBeTruthy();
+
+    // Save to Kit promotes current sound to the selected kit variant
+    const installBtn = host.querySelector(
+      '[data-testid="inst-sound-install-kit-btn-Claps"]',
+    ) as HTMLButtonElement;
+    installBtn.click();
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    // Open Sound Packs drawer & switch tabs
+    const packsBtn = host.querySelector(
+      '[data-testid="loop-studio-sound-packs-btn"]',
+    ) as HTMLButtonElement;
+    packsBtn.click();
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="loop-sound-packs-drawer"]')).toBeTruthy();
+    expect(host.querySelector('[data-testid="sound-pack-export-btn"]')).toBeTruthy();
+    (host.querySelector('[data-testid="sound-packs-tab-import"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="sound-pack-import-btn"]')).toBeTruthy();
+
+    // Leaving Loop Studio restores Live Stage routing (studio_stereo_monitor -> false)
+    const liveStageBtn = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Live Stage',
+    ) as HTMLButtonElement;
+    expect(liveStageBtn).toBeTruthy();
+    liveStageBtn.click();
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(service.snapshot().studio_stereo_monitor).toBe(false);
+  });
+
+  it('dismisses Create New Loop dialog with Escape, outside click, and close button, and supports Cmd+Z Undo/Redo in Loop Studio and Live Stage', async () => {
+    const fixture = TestBed.createComponent(App);
+    const service = TestBed.inject(PsalmStageService);
+    const host = fixture.nativeElement as HTMLElement;
+    fixture.detectChanges();
+
+    // --- 1. Live Stage Setlist Undo/Redo & Esc dismissal ---
+    const initialName = service.snapshot().setlist_name;
+    await service.sendCommand({ type: 'SetSetlistName', payload: 'Renamed Sunday Set' });
+    fixture.detectChanges();
+    expect(service.snapshot().setlist_name).toBe('Renamed Sunday Set');
+    expect(service.canUndoSetlist()).toBe(true);
+
+    // Cmd+Z on Live Stage restores previous setlist name
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true }));
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(service.snapshot().setlist_name).toBe(initialName);
+    expect(service.canRedoSetlist()).toBe(true);
+
+    // Cmd+Shift+Z redoes the rename
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'z', metaKey: true, shiftKey: true, bubbles: true }),
+    );
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(service.snapshot().setlist_name).toBe('Renamed Sunday Set');
+
+    // Compact Undo button on Live Stage restores again
+    (host.querySelector('[data-testid="live-undo-setlist-btn"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(service.snapshot().setlist_name).toBe(initialName);
+
+    // Esc dismisses Live Stage New Setlist drawer
+    (host.querySelector('[data-testid="live-new-setlist-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="live-new-setlist-drawer"]')).toBeTruthy();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="live-new-setlist-drawer"]')).toBeNull();
+
+    // --- 2. Loop Studio Create New Loop dismissal (Esc, outside click, × button) ---
+    (host.querySelector('[data-testid="workspace-tab-loops"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const newLoopBtn = host.querySelector('[data-testid="loop-new-blank-btn"]') as HTMLButtonElement;
+    newLoopBtn.click();
+    fixture.detectChanges();
+    const nameInput = host.querySelector('[data-testid="loop-new-name-input"]') as HTMLInputElement;
+    expect(nameInput).toBeTruthy();
+    nameInput.value = 'Draft To Discard';
+    nameInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    // Escape even while focused inside input dismisses & clears draft
+    nameInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="loop-studio-new-loop-drawer"]')).toBeNull();
+
+    // Reopen and dismiss via outside click (document mousedown)
+    newLoopBtn.click();
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="loop-studio-new-loop-drawer"]')).toBeTruthy();
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="loop-studio-new-loop-drawer"]')).toBeNull();
+
+    // Reopen and dismiss via × close button
+    newLoopBtn.click();
+    fixture.detectChanges();
+    (host.querySelector('[data-testid="loop-new-close-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="loop-studio-new-loop-drawer"]')).toBeNull();
+
+    // --- 3. Loop Studio Cmd+Z / Cmd+Shift+Z Undo/Redo ---
+    const beforeHits = service.snapshot().percussion_custom_pattern?.hits.length ?? 0;
+    const pad0 = host.querySelector('[data-testid="loop-pad-Kick-0"]') as HTMLButtonElement;
+    expect(pad0).toBeTruthy();
+    pad0.click();
+    fixture.detectChanges();
+    const afterHits = service.snapshot().percussion_custom_pattern?.hits.length ?? 0;
+    expect(afterHits).not.toBe(beforeHits);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true }));
+    fixture.detectChanges();
+    expect(service.snapshot().percussion_custom_pattern?.hits.length ?? 0).toBe(beforeHits);
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'z', metaKey: true, shiftKey: true, bubbles: true }),
+    );
+    fixture.detectChanges();
+    expect(service.snapshot().percussion_custom_pattern?.hits.length ?? 0).toBe(afterHits);
+  });
+
+  it('never clones a duplicate DrumLoopSession when saving from Live Stage or changing only tempo on a setlist slot', async () => {
+    const fixture = TestBed.createComponent(App);
+    const service = TestBed.inject(PsalmStageService);
+    const host = fixture.nativeElement as HTMLElement;
+    fixture.detectChanges();
+
+    const baseSession = {
+      id: 'alujo-copy',
+      name: 'Alujo',
+      style: 'Worship44' as const,
+      bpm: 135,
+      time_signature: [4, 4] as [number, number],
+      active_instruments: ['Kick' as const, 'Claps' as const],
+      room_mix: 0.24,
+      loop_switch_timing: 'Instant' as const,
+      loop_transition_accent: true,
+      channels: service.snapshot().percussion_channels.map((c) => ({ ...c })),
+      sections: [
+        {
+          id: 'groove',
+          name: 'Groove',
+          intensity: 'Medium' as const,
+          gain_scale: 0.9,
+          custom_pattern: {
+            id: 'alujo-copy-groove',
+            name: 'Alujo',
+            steps_per_bar: 16 as const,
+            bars_in_cycle: 1 as const,
+            swing: 0.06,
+            is_compound: false,
+            time_signature: [4, 4] as [number, number],
+            hits: [
+              {
+                step: 0,
+                instrument: 'Kick' as const,
+                velocity: 0.9,
+                variant: 'Standard' as const,
+                min_intensity: 'Low' as const,
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    await service.saveDrumLoopSession(baseSession);
+    await service.sendCommand({ type: 'ApplyDrumLoopSession', payload: baseSession });
+    fixture.detectChanges();
+    expect(service.drumLoopSessions().filter((s) => s.name === 'Alujo').length).toBe(1);
+    expect(service.snapshot().active_loop_session_id).toBe('alujo-copy');
+
+    // 1. Open Loop Studio from top nav and click Save Changes -> overwrites alujo-copy, zero duplicates!
+    (host.querySelector('[data-testid="workspace-tab-loops"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    (host.querySelector('[data-testid="loop-studio-save-btn"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(service.drumLoopSessions().filter((s) => s.name === 'Alujo').length).toBe(1);
+    expect(service.drumLoopSessions().find((s) => s.id === 'alujo-copy')?.bpm).toBe(135);
+
+    // 2. Add a setlist slot using Alujo, edit ONLY tempo in Loop Studio target-slot mode, Save & Attach
+    const liveBtn = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Live Stage',
+    ) as HTMLButtonElement;
+    liveBtn.click();
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    await service.sendCommand({
+      type: 'AddStandaloneSetlistSlot',
+      payload: {
+        slot_kind: 'PercussionGroove',
+        title: 'Undignified',
+        key: 'Ab',
+        bpm: 135,
+        time_signature: [4, 4],
+        percussion_lock: {
+          mode: 'PercussionOnly',
+          style: 'Worship44',
+          intensity: 'Medium',
+          gain: 0.9,
+          iem_send: 0,
+          follow_sections: true,
+          room_mix: 0.24,
+          channels: baseSession.channels,
+          loop_sections: baseSession.sections,
+          active_loop_section_id: 'groove',
+          loop_switch_timing: 'Instant',
+          loop_transition_accent: true,
+          loop_session_id: 'alujo-copy',
+          loop_session_name: 'Alujo',
+        },
+      },
+    });
+    await service.sendCommand({ type: 'SelectSetlistSlot', payload: 0 });
+    fixture.detectChanges();
+
+    // Enter Setlist Studio and click Edit Loop on slot 0
+    const studioBtn = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Setlist Studio',
+    ) as HTMLButtonElement;
+    studioBtn.click();
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const editLoopBtn = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Edit Loop',
+    ) as HTMLButtonElement;
+    expect(editLoopBtn).toBeTruthy();
+    editLoopBtn.click();
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    // Change only the audition BPM (e.g. via + button or service) and Save & Attach
+    service.loopStudioTransport()?.setBpm(100);
+    fixture.detectChanges();
+    (host.querySelector('[data-testid="loop-attach-to-slot-btn"]') as HTMLButtonElement).click();
+    await Promise.resolve();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    // Shared loop MUST remain unique AND keep its original 135 BPM default!
+    const alujoSessions = service.drumLoopSessions().filter((s) => s.name === 'Alujo');
+    expect(alujoSessions.length).toBe(1);
+    expect(alujoSessions[0].id).toBe('alujo-copy');
+    expect(alujoSessions[0].bpm).toBe(135);
+    // Setlist slot gets the 100 BPM override!
+    expect(service.snapshot().setlist_items[0].effective_bpm).toBe(100);
+  });
+
+  it('fits all 4 bars cleanly in Loop Studio with bar rulers and smart sidebar auto-collapse', async () => {
+    const fixture = TestBed.createComponent(App);
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    (host.querySelector('[data-testid="workspace-tab-loops"]') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    (host.querySelector('[data-testid="loop-cycle-bars-4"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    // Initially single-bar view: sidebar open, standard fit mode
+    expect(host.querySelector('[data-testid="loop-library-sidebar"]')).toBeTruthy();
+    const grid = host.querySelector('[data-testid="loop-sequencer-grid"]') as HTMLElement;
+    expect(grid.getAttribute('data-fit-mode')).toBe('standard');
+
+    // Switch to All 4B: compact-all mode, 4 bar rulers, 64 Kick pads, sidebar auto-collapsed
+    (host.querySelector('[data-testid="loop-bar-tab-all"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    expect(grid.getAttribute('data-fit-mode')).toBe('compact-all');
+    expect(host.querySelector('[data-testid="loop-library-sidebar"]')).toBeNull();
+    for (let b = 0; b < 4; b++) {
+      expect(host.querySelector(`[data-testid="loop-bar-ruler-${b}"]`)).toBeTruthy();
+    }
+    for (let step = 0; step < 64; step++) {
+      expect(host.querySelector(`[data-testid="loop-pad-Kick-${step}"]`)).toBeTruthy();
+    }
+
+    // Click Bar 3 ruler to zoom into Bar 3 -> standard mode & sidebar auto-restored
+    (host.querySelector('[data-testid="loop-bar-ruler-2"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    expect(grid.getAttribute('data-fit-mode')).toBe('standard');
+    expect(host.querySelector('[data-testid="loop-library-sidebar"]')).toBeTruthy();
+    expect(
+      (host.querySelector('[data-testid="loop-bar-tab-2"]') as HTMLButtonElement).className,
+    ).toContain('border-amber-400');
+
+    // Switch to All 4B again, then manually reopen sidebar -> manual choice persists on bar switch
+    (host.querySelector('[data-testid="loop-bar-tab-all"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="loop-library-sidebar"]')).toBeNull();
+
+    (host.querySelector('[data-testid="loop-toggle-sidebar-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="loop-library-sidebar"]')).toBeTruthy();
+
+    (host.querySelector('[data-testid="loop-bar-tab-0"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="loop-library-sidebar"]')).toBeTruthy();
+  });
+
+  it('keeps drone pad off when ambient_pad_enabled is false even with a stored pad_lock', async () => {
+    const fixture = TestBed.createComponent(App);
+    const service = TestBed.inject(PsalmStageService);
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    await service.sendCommand({
+      type: 'LoadSetlist',
+      payload: {
+        id: 'pad-off-repro',
+        name: 'Pad Off Repro',
+        items: [
+          {
+            song_id: 'worship-1',
+            title: 'Your Presence Is Heaven to Me',
+            original_key: 'G',
+            base_bpm: 70,
+            key_shift_semitones: 0,
+            transition_mode: 'Manual',
+            crossfade_sec: 2.0,
+            ambient_pad_enabled: true,
+            slot_kind: 'PercussionGroove',
+            time_signature: [4, 4],
+            pad_lock: {
+              enabled: true,
+              gain: 0.45,
+              preset_id: 'melodic-horizon',
+              preset_name: 'Melodic Horizon',
+              brightness: 0.66,
+              shimmer: 0.54,
+              pan: 0,
+              layers: [
+                {
+                  enabled: true,
+                  archetype: 'WarmAnalog',
+                  register: 'Low',
+                  tonality: 'OpenFifth',
+                  gain: 0.58,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+
+    await service.sendCommand({ type: 'SelectSetlistSlot', payload: 0 });
+    expect(service.snapshot().pad_enabled).toBe(true);
+
+    // Toggle pad off on the slot -> live pad turns off and pad_lock.enabled syncs to false
+    await service.sendCommand({
+      type: 'UpdateSetlistSlotConfig',
+      payload: { slot: 0, ambient_pad_enabled: false },
+    });
+    expect(service.snapshot().pad_enabled).toBe(false);
+    expect(service.snapshot().setlist_items[0].ambient_pad_enabled).toBe(false);
+    expect(service.snapshot().setlist_items[0].pad_lock?.enabled).toBe(false);
+
+    // Re-select and press Play -> pad stays off
+    await service.sendCommand({ type: 'SelectSetlistSlot', payload: 0 });
+    await service.sendCommand({ type: 'Play' });
+    expect(service.snapshot().pad_enabled).toBe(false);
+  });
 });

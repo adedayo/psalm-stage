@@ -1,9 +1,9 @@
+mod live_shield;
 mod midi_manager;
 mod workbench;
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -29,24 +29,32 @@ use psalm_audio_core::percussion_kit::{
     delete_percussion_loop as core_delete_percussion_loop,
     delete_saved_instrument_sound as core_delete_saved_instrument_sound,
     export_percussion_loop_bundle as core_export_percussion_loop_bundle,
+    export_sound_pack as core_export_sound_pack,
     generate_studio_percussion_kit as core_generate_studio_percussion_kit,
     import_percussion_sample_pack as core_import_percussion_sample_pack,
+    import_sound_pack as core_import_sound_pack,
+    install_sound_into_kit as core_install_sound_into_kit,
     list_drum_loop_sessions as core_list_drum_loop_sessions,
     list_percussion_kits as core_list_percussion_kits,
     list_percussion_loops as core_list_percussion_loops,
     list_saved_instrument_sounds as core_list_saved_instrument_sounds,
+    render_layered_preview_wav as core_render_layered_preview_wav,
     save_drum_loop_session as core_save_drum_loop_session,
     save_instrument_sound as core_save_instrument_sound,
     save_percussion_loop as core_save_percussion_loop, ExportLoopBundleRequest,
-    ExportLoopBundleResult, PercussionKitInfo, SavedInstrumentSound, StudioKitProfile,
+    ExportLoopBundleResult, PercussionKitInfo, SavedInstrumentSound, SoundPackImportResult,
+    SoundPackSummary, StudioKitProfile,
 };
-use psalm_audio_core::percussion_patterns::{CustomPercussionPattern, PercussionStyle};
+use psalm_audio_core::percussion_patterns::{
+    CustomPercussionPattern, HitVariant, PercussionInstrument, PercussionStyle,
+};
 use psalm_audio_core::routing::{list_output_devices, AudioDeviceInfo};
 use psalm_audio_core::session::{
     load_stage_session, save_stage_session_atomic, StageSessionState, STAGE_SESSION_FILENAME,
 };
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
+use crate::live_shield::{LiveShield, LiveShieldOptions, LiveShieldStatus};
 use crate::midi_manager::MidiManager;
 use crate::workbench::{
     analyze_waveform_with_timing, build_ai_harness_info, compute_workspace_watch_fingerprint,
@@ -61,66 +69,69 @@ pub struct AppState {
     pub midi: Arc<MidiManager>,
     pub workbench: Arc<WorkbenchManager>,
     pub config_dir: PathBuf,
-    pub keep_awake_child: Mutex<Option<Child>>,
+    pub live_shield: Arc<LiveShield>,
+    pub pending_open_files: std::sync::Mutex<Vec<String>>,
 }
 
-/// Prevents the OS display/screensaver/lock screen from triggering while Live Mode is active.
-fn set_os_keep_awake(state: &AppState, enabled: bool) -> Result<bool, String> {
-    #[cfg(target_os = "macos")]
-    {
-        let mut guard = state
-            .keep_awake_child
-            .lock()
-            .map_err(|_| "Keep-awake lock poisoned".to_string())?;
-        if enabled {
-            if let Some(child) = guard.as_mut() {
-                if matches!(child.try_wait(), Ok(None)) {
-                    return Ok(true);
-                }
-            }
-            let pid = std::process::id().to_string();
-            let child = Command::new("caffeinate")
-                .args(["-d", "-i", "-w", &pid])
-                .spawn()
-                .map_err(|e| format!("Failed to start caffeinate keep-awake: {e}"))?;
-            *guard = Some(child);
-            return Ok(true);
-        } else if let Some(mut child) = guard.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        return Ok(false);
-    }
+fn is_psalm_stage_file(path: &Path) -> bool {
+    path.is_file()
+        && path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| {
+                e.eq_ignore_ascii_case("pspack")
+                    || e.eq_ignore_ascii_case("psset")
+                    || e.eq_ignore_ascii_case("psloop")
+            })
+}
 
-    #[cfg(target_os = "windows")]
-    {
-        const ES_CONTINUOUS: u32 = 0x8000_0000;
-        const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
-        const ES_DISPLAY_REQUIRED: u32 = 0x0000_0002;
-        unsafe extern "system" {
-            fn SetThreadExecutionState(es_flags: u32) -> u32;
-        }
-        let flags = if enabled {
-            ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED
-        } else {
-            ES_CONTINUOUS
-        };
-        unsafe {
-            SetThreadExecutionState(flags);
-        }
-        return Ok(enabled);
-    }
-
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        let _ = state;
-        Ok(enabled)
-    }
+#[tauri::command]
+fn take_pending_open_files(state: State<'_, AppState>) -> Vec<String> {
+    let Ok(mut guard) = state.pending_open_files.lock() else {
+        return Vec::new();
+    };
+    std::mem::take(&mut *guard)
 }
 
 #[tauri::command]
 fn set_live_keep_awake(enabled: bool, state: State<'_, AppState>) -> Result<bool, String> {
-    set_os_keep_awake(&state, enabled)
+    state.live_shield.set_keep_awake_only(enabled)
+}
+
+#[tauri::command]
+fn get_live_shield_config(state: State<'_, AppState>) -> LiveShieldOptions {
+    state.live_shield.get_config()
+}
+
+#[tauri::command]
+fn save_live_shield_config(
+    config: LiveShieldOptions,
+    state: State<'_, AppState>,
+) -> Result<LiveShieldOptions, String> {
+    state.live_shield.save_config(config)
+}
+
+#[tauri::command]
+fn get_live_shield_status(state: State<'_, AppState>) -> LiveShieldStatus {
+    state.live_shield.get_status()
+}
+
+#[tauri::command]
+fn set_live_lock_mode(
+    enabled: bool,
+    options: Option<LiveShieldOptions>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<LiveShieldStatus, String> {
+    let active_output = state.engine.snapshot().device_name;
+    let output_opt = if active_output.trim().is_empty() {
+        None
+    } else {
+        Some(active_output.as_str())
+    };
+    state
+        .live_shield
+        .set_live_lock_mode(enabled, options, output_opt, &app)
 }
 
 #[tauri::command]
@@ -286,6 +297,100 @@ async fn save_instrument_sound(
 fn delete_instrument_sound(id: String) -> Result<Vec<SavedInstrumentSound>, String> {
     core_delete_saved_instrument_sound(&default_custom_instruments_root(), &id)
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn audition_layered_instrument_sound(
+    sound: SavedInstrumentSound,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let instrument = sound.instrument;
+    let preview_path = tauri::async_runtime::spawn_blocking(move || {
+        core_render_layered_preview_wav(&default_custom_instruments_root(), &sound)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Preview layered sound task failed: {e}"))??;
+    state
+        .engine
+        .send(EngineCommand::PreviewPercussionWav {
+            instrument,
+            wav_path: preview_path,
+            velocity: 0.94,
+        })
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn install_sound_into_kit(
+    kit_dir: String,
+    instrument: PercussionInstrument,
+    variant: HitVariant,
+    source_wav_path: String,
+    state: State<'_, AppState>,
+) -> Result<PercussionKitInfo, String> {
+    let kit_dir_clone = kit_dir.clone();
+    let info = tauri::async_runtime::spawn_blocking(move || {
+        core_install_sound_into_kit(
+            Path::new(&kit_dir_clone),
+            instrument,
+            variant,
+            Path::new(&source_wav_path),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Install sound into kit task failed: {e}"))??;
+
+    // Hot-reload kit immediately if it is currently active in the engine.
+    let active_kit = state.engine.snapshot().percussion_kit_dir;
+    if active_kit.as_deref() == Some(kit_dir.as_str()) {
+        let _ = state
+            .engine
+            .send(EngineCommand::LoadPercussionKitDir(Some(kit_dir)));
+    }
+    Ok(info)
+}
+
+#[tauri::command]
+async fn export_sound_pack(
+    sound_ids: Vec<String>,
+    pack_name: String,
+    author: String,
+    description: String,
+    dest_path: String,
+) -> Result<SoundPackSummary, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        core_export_sound_pack(
+            &default_custom_instruments_root(),
+            &sound_ids,
+            &pack_name,
+            &author,
+            &description,
+            Path::new(&dest_path),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Export sound pack task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn import_sound_pack(
+    pack_path: String,
+    also_create_kit: bool,
+) -> Result<SoundPackImportResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        core_import_sound_pack(
+            Path::new(&pack_path),
+            &default_custom_instruments_root(),
+            &default_percussion_kits_root(),
+            also_create_kit,
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Import sound pack task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -774,12 +879,18 @@ pub fn run() {
                 })
                 .expect("failed to spawn hardware hotplug thread");
 
+            let live_shield = Arc::new(LiveShield::new(&config_dir));
+            let initial_open_files: Vec<String> = std::env::args()
+                .skip(1)
+                .filter(|arg| is_psalm_stage_file(Path::new(arg)))
+                .collect();
             app.manage(AppState {
                 engine,
                 midi,
                 workbench,
                 config_dir,
-                keep_awake_child: Mutex::new(None),
+                live_shield,
+                pending_open_files: std::sync::Mutex::new(initial_open_files),
             });
             Ok(())
         })
@@ -807,6 +918,10 @@ pub fn run() {
             list_instrument_sounds,
             save_instrument_sound,
             delete_instrument_sound,
+            audition_layered_instrument_sound,
+            install_sound_into_kit,
+            export_sound_pack,
+            import_sound_pack,
             clone_style_to_custom_pattern,
             export_percussion_loop_bundle,
             get_midi_bindings,
@@ -837,13 +952,34 @@ pub fn run() {
             analyze_audio_waveform,
             open_in_browser,
             set_live_keep_awake,
+            get_live_shield_config,
+            save_live_shield_config,
+            get_live_shield_status,
+            set_live_lock_mode,
+            take_pending_open_files,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| {
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            if let RunEvent::Opened { urls } = &event {
+                for url in urls {
+                    if let Ok(path) = url.to_file_path() {
+                        if is_psalm_stage_file(&path) {
+                            let path_str = path.to_string_lossy().to_string();
+                            if let Some(state) = app_handle.try_state::<AppState>() {
+                                if let Ok(mut guard) = state.pending_open_files.lock() {
+                                    guard.push(path_str.clone());
+                                }
+                            }
+                            let _ = app_handle.emit("psalm-stage:open-file", &path_str);
+                        }
+                    }
+                }
+            }
             if matches!(event, RunEvent::Exit | RunEvent::ExitRequested { .. }) {
                 if let Some(state) = app_handle.try_state::<AppState>() {
-                    let _ = set_os_keep_awake(&state, false);
+                    state.live_shield.deactivate_all();
                     let session_path = state.config_dir.join(STAGE_SESSION_FILENAME);
                     let snap = state.engine.snapshot();
                     let session = StageSessionState::from_snapshot(&snap);

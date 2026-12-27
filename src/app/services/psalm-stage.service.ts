@@ -17,6 +17,7 @@ import {
   type ExportLoopBundleResult,
   type GeneratedSectionCues,
   type GrooveIntensity,
+  type HitVariant,
   type ImportJobRequest,
   type ImportProvenance,
   type InspectedSongBundle,
@@ -30,6 +31,7 @@ import {
   type PadLayerConfig,
   type PadLockConfig,
   type PadPreset,
+  type PercussionInstrument,
   type PercussionKitInfo,
   type PercussionLockConfig,
   type PercussionMode,
@@ -43,6 +45,8 @@ import {
   type SetlistSection,
   type SetlistSummary,
   type SongManifest,
+  type SoundPackImportResult,
+  type SoundPackSummary,
   type StudioKitProfile,
   type ToolchainStatus,
   type WorkbenchConfig,
@@ -58,6 +62,92 @@ export interface LoopStudioTransportBridge {
   togglePlay: () => void;
   setBpm: (bpm: number) => void;
   adjustBpm: (delta: number) => void;
+}
+
+interface SetlistHistoryEntry {
+  manifest: SetlistManifest;
+  activeSlot: number | null;
+  commandType: string;
+  timestamp: number;
+}
+
+const SETLIST_UNDOABLE_COMMANDS = new Set<string>([
+  'AddSetlistSong',
+  'AddStandaloneSetlistSlot',
+  'RemoveSetlistSlot',
+  'MoveSetlistSlot',
+  'UpdateSetlistSlotConfig',
+  'BatchUpdateSetlistSlots',
+  'UpsertSetlistSection',
+  'RemoveSetlistSection',
+  'MoveSetlistSection',
+  'SetSetlistName',
+  'ClearSetlist',
+  'LockCurrentPercussionToSlot',
+  'ClearSlotPercussionLock',
+  'LockCurrentPadToSlot',
+  'ClearSlotPadLock',
+]);
+const MAX_SETLIST_HISTORY = 30;
+
+export interface LiveShieldOptions {
+  fullscreen: boolean;
+  isolate_foh_audio: boolean;
+  exclusive_device_lock: boolean;
+  mute_system_alerts: boolean;
+  suppress_notifications: boolean;
+  macos_dnd_on_shortcut: string | null;
+  macos_dnd_off_shortcut: string | null;
+}
+
+export interface LiveShieldStatus {
+  active: boolean;
+  screen_awake: boolean;
+  fullscreen_active: boolean;
+  exclusive_foh_lock: boolean;
+  system_audio_diverted: boolean;
+  diverted_to_device: string | null;
+  system_alerts_muted: boolean;
+  notifications_suppressed: boolean;
+  summary: string[];
+  warnings: string[];
+}
+
+export const DEFAULT_LIVE_SHIELD_OPTIONS: LiveShieldOptions = {
+  fullscreen: true,
+  isolate_foh_audio: true,
+  exclusive_device_lock: true,
+  mute_system_alerts: true,
+  suppress_notifications: true,
+  macos_dnd_on_shortcut: null,
+  macos_dnd_off_shortcut: null,
+};
+
+export const EMPTY_LIVE_SHIELD_STATUS: LiveShieldStatus = {
+  active: false,
+  screen_awake: false,
+  fullscreen_active: false,
+  exclusive_foh_lock: false,
+  system_audio_diverted: false,
+  diverted_to_device: null,
+  system_alerts_muted: false,
+  notifications_suppressed: false,
+  summary: [],
+  warnings: [],
+};
+
+const LIVE_SHIELD_STORAGE_KEY = 'psalm-stage:live-shield-config';
+
+function loadPreviewLiveShieldConfig(): LiveShieldOptions {
+  try {
+    if (typeof localStorage === 'undefined') return { ...DEFAULT_LIVE_SHIELD_OPTIONS };
+    const raw = localStorage.getItem(LIVE_SHIELD_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_LIVE_SHIELD_OPTIONS };
+    const parsed = JSON.parse(raw) as Partial<LiveShieldOptions>;
+    return { ...DEFAULT_LIVE_SHIELD_OPTIONS, ...parsed };
+  } catch {
+    return { ...DEFAULT_LIVE_SHIELD_OPTIONS };
+  }
 }
 
 export function canonicalizeSourceRef(kind: 'youtube' | 'local_file', raw: string): string {
@@ -397,9 +487,12 @@ const DEMO_FALLBACK_SNAPSHOT: EngineSnapshot = {
   loop_sections: defaultLoopSections(),
   active_loop_section_id: 'groove',
   armed_loop_section_id: null,
+  active_loop_session_id: null,
+  active_loop_session_name: null,
   loop_switch_timing: 'Instant',
   loop_transition_accent: true,
   routing_mode: 'SplitLeftRight',
+  studio_stereo_monitor: false,
   device_name: 'Browser Preview (Run via Tauri for native audio)',
   device_sample_rate: 48000,
   device_channels: 2,
@@ -600,6 +693,11 @@ export class PsalmStageService implements OnDestroy {
   readonly managedSetlists = signal<SetlistSummary[]>([]);
   readonly activeSetlistPath = signal<string | null>(null);
   readonly savedSetlistDigest = signal<string>('');
+  private readonly setlistUndoStack = signal<SetlistHistoryEntry[]>([]);
+  private readonly setlistRedoStack = signal<SetlistHistoryEntry[]>([]);
+  private suppressSetlistHistory = false;
+  readonly canUndoSetlist = computed<boolean>(() => this.setlistUndoStack().length > 0);
+  readonly canRedoSetlist = computed<boolean>(() => this.setlistRedoStack().length > 0);
   readonly loopStudioDirty = signal<boolean>(false);
   readonly loopStudioBpm = signal<number>(120);
   readonly loopStudioTransport = signal<LoopStudioTransportBridge | null>(null);
@@ -640,6 +738,8 @@ export class PsalmStageService implements OnDestroy {
   readonly externalSyncNotice = signal<string | null>(null);
   readonly liveLockActive = signal<boolean>(false);
   readonly screenWakeLockActive = signal<boolean>(false);
+  readonly liveShieldConfig = signal<LiveShieldOptions>(loadPreviewLiveShieldConfig());
+  readonly liveShieldStatus = signal<LiveShieldStatus>({ ...EMPTY_LIVE_SHIELD_STATUS });
   readonly padPresets = signal<PadPreset[]>(PREVIEW_FACTORY_PAD_PRESETS);
   readonly percussionKits = signal<PercussionKitInfo[]>([]);
   readonly percussionLoops = signal<CustomPercussionPattern[]>(loadPreviewCustomLoops());
@@ -668,6 +768,104 @@ export class PsalmStageService implements OnDestroy {
   private wakeLockEpoch = 0;
   private lastKnownOutputNames = new Set<string>();
   private outputInventoryInitialized = false;
+
+  async saveLiveShieldConfig(config: LiveShieldOptions): Promise<void> {
+    const normalized: LiveShieldOptions = {
+      ...config,
+      macos_dnd_on_shortcut: config.macos_dnd_on_shortcut?.trim() || null,
+      macos_dnd_off_shortcut: config.macos_dnd_off_shortcut?.trim() || null,
+    };
+    this.liveShieldConfig.set(normalized);
+    if (this.isTauriRuntime()) {
+      try {
+        const saved = await invoke<LiveShieldOptions>('save_live_shield_config', {
+          config: normalized,
+        });
+        this.liveShieldConfig.set(saved);
+      } catch (err) {
+        this.statusMessage.set(`Failed to save Live Lock settings: ${String(err)}`);
+      }
+      return;
+    }
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(LIVE_SHIELD_STORAGE_KEY, JSON.stringify(normalized));
+      }
+    } catch {
+      // Ignore storage quota errors in preview mode
+    }
+  }
+
+  async setLiveLockMode(enabled: boolean): Promise<LiveShieldStatus> {
+    const options = this.liveShieldConfig();
+    if (this.isTauriRuntime()) {
+      const epoch = ++this.wakeLockEpoch;
+      try {
+        const status = await invoke<LiveShieldStatus>('set_live_lock_mode', {
+          enabled,
+          options,
+        });
+        if (epoch !== this.wakeLockEpoch) {
+          return this.liveShieldStatus();
+        }
+        this.liveShieldStatus.set(status);
+        this.screenWakeLockActive.set(enabled && status.screen_awake);
+        return status;
+      } catch (err) {
+        this.statusMessage.set(`Live Lock shield warning: ${String(err)}`);
+        const fallback: LiveShieldStatus = {
+          ...EMPTY_LIVE_SHIELD_STATUS,
+          active: enabled,
+          warnings: [String(err)],
+        };
+        this.liveShieldStatus.set(fallback);
+        return fallback;
+      }
+    }
+
+    // Browser preview / unit test fallback: trigger Web Wake Lock first with zero extra awaits
+    // so existing microtask timing expectations remain exact.
+    const wakePromise = this.setLiveKeepAwake(enabled);
+    if (enabled && options.fullscreen && typeof document !== 'undefined') {
+      const docEl = document.documentElement as HTMLElement & {
+        requestFullscreen?: () => Promise<void>;
+      };
+      if (docEl?.requestFullscreen && !document.fullscreenElement) {
+        void docEl.requestFullscreen().catch(() => undefined);
+      }
+    } else if (!enabled && typeof document !== 'undefined' && document.fullscreenElement) {
+      const doc = document as Document & { exitFullscreen?: () => Promise<void> };
+      if (doc.exitFullscreen) {
+        void doc.exitFullscreen().catch(() => undefined);
+      }
+    }
+
+    await wakePromise;
+
+    if (!enabled) {
+      const offStatus: LiveShieldStatus = { ...EMPTY_LIVE_SHIELD_STATUS };
+      this.liveShieldStatus.set(offStatus);
+      return offStatus;
+    }
+
+    const summary: string[] = [];
+    if (this.screenWakeLockActive()) summary.push('Screen kept awake');
+    if (options.fullscreen) summary.push('Full screen requested (preview)');
+    const previewStatus: LiveShieldStatus = {
+      active: true,
+      screen_awake: this.screenWakeLockActive(),
+      fullscreen_active: options.fullscreen,
+      exclusive_foh_lock: false,
+      system_audio_diverted: false,
+      diverted_to_device: null,
+      system_alerts_muted: false,
+      notifications_suppressed: false,
+      summary,
+      warnings: [],
+    };
+    this.liveShieldStatus.set(previewStatus);
+    return previewStatus;
+  }
 
   async setLiveKeepAwake(enabled: boolean): Promise<void> {
     const epoch = ++this.wakeLockEpoch;
@@ -841,12 +1039,13 @@ export class PsalmStageService implements OnDestroy {
 
   private async initTauriBridge(): Promise<void> {
     try {
-      const [snap, devices, ports, connected, bindings] = await Promise.all([
+      const [snap, devices, ports, connected, bindings, shieldCfg] = await Promise.all([
         invoke<EngineSnapshot>('get_snapshot'),
         invoke<AudioDeviceInfo[]>('list_audio_devices'),
         invoke<MidiPortInfo[]>('list_midi_ports'),
         invoke<string | null>('connected_midi_port'),
         invoke<MidiBinding[]>('get_midi_bindings'),
+        invoke<LiveShieldOptions>('get_live_shield_config').catch(() => null),
       ]);
 
       this.snapshot.set(snap);
@@ -855,6 +1054,9 @@ export class PsalmStageService implements OnDestroy {
       this.midiPorts.set(ports);
       this.connectedMidiPort.set(connected);
       this.midiBindings.set(bindings);
+      if (shieldCfg) {
+        this.liveShieldConfig.set(shieldCfg);
+      }
 
       const unlistenSnap = await listen<EngineSnapshot>('engine:snapshot', (event) => {
         this.snapshot.set(event.payload);
@@ -897,6 +1099,12 @@ export class PsalmStageService implements OnDestroy {
         }
       });
 
+      const unlistenOpenFile = await listen<string>('psalm-stage:open-file', (event) => {
+        if (event.payload) {
+          void this.handleExternalOpenFile(event.payload);
+        }
+      });
+
       this.unlistenFns.push(
         unlistenSnap,
         unlistenAudio,
@@ -905,6 +1113,7 @@ export class PsalmStageService implements OnDestroy {
         unlistenConnected,
         unlistenJob,
         unlistenExternal,
+        unlistenOpenFile,
       );
       void this.refreshLibrary();
       void this.loadWorkbenchState();
@@ -920,6 +1129,13 @@ export class PsalmStageService implements OnDestroy {
           }
         }
       });
+      void invoke<string[]>('take_pending_open_files')
+        .then((files) => {
+          for (const f of files ?? []) {
+            void this.handleExternalOpenFile(f);
+          }
+        })
+        .catch(() => {});
     } catch (err) {
       this.statusMessage.set(`Audio bridge error: ${String(err)}`);
     }
@@ -944,6 +1160,26 @@ export class PsalmStageService implements OnDestroy {
   }
 
   async sendCommand(command: EngineCommand): Promise<void> {
+    if (!this.suppressSetlistHistory && SETLIST_UNDOABLE_COMMANDS.has(command.type)) {
+      const now = Date.now();
+      const stack = this.setlistUndoStack();
+      const last = stack[stack.length - 1];
+      const coalesceRename =
+        command.type === 'SetSetlistName' &&
+        last?.commandType === 'SetSetlistName' &&
+        now - last.timestamp < 700;
+      if (!coalesceRename) {
+        const snap = this.snapshot();
+        const entry: SetlistHistoryEntry = {
+          manifest: structuredClone(serializeSetlistManifest(snap)),
+          activeSlot: snap.active_setlist_slot,
+          commandType: command.type,
+          timestamp: now,
+        };
+        this.setlistUndoStack.set([...stack.slice(-(MAX_SETLIST_HISTORY - 1)), entry]);
+        this.setlistRedoStack.set([]);
+      }
+    }
     if (!this.isTauriRuntime()) {
       this.applyPreviewCommand(command);
       return;
@@ -952,6 +1188,63 @@ export class PsalmStageService implements OnDestroy {
       await invoke('send_command', { command });
     } catch (err) {
       this.statusMessage.set(String(err));
+    }
+  }
+
+  clearSetlistHistory(): void {
+    this.setlistUndoStack.set([]);
+    this.setlistRedoStack.set([]);
+  }
+
+  async undoSetlist(): Promise<boolean> {
+    const stack = this.setlistUndoStack();
+    if (stack.length === 0) return false;
+    const prev = stack[stack.length - 1];
+    const curSnap = this.snapshot();
+    const curEntry: SetlistHistoryEntry = {
+      manifest: structuredClone(serializeSetlistManifest(curSnap)),
+      activeSlot: curSnap.active_setlist_slot,
+      commandType: prev.commandType,
+      timestamp: Date.now(),
+    };
+    this.setlistUndoStack.set(stack.slice(0, -1));
+    this.setlistRedoStack.update((r) => [...r.slice(-(MAX_SETLIST_HISTORY - 1)), curEntry]);
+    this.suppressSetlistHistory = true;
+    try {
+      await this.sendCommand({ type: 'LoadSetlist', payload: structuredClone(prev.manifest) });
+      if (prev.activeSlot !== null && prev.activeSlot < prev.manifest.items.length) {
+        await this.sendCommand({ type: 'SelectSetlistSlot', payload: prev.activeSlot });
+      }
+      this.statusMessage.set('Undid setlist change.');
+      return true;
+    } finally {
+      this.suppressSetlistHistory = false;
+    }
+  }
+
+  async redoSetlist(): Promise<boolean> {
+    const stack = this.setlistRedoStack();
+    if (stack.length === 0) return false;
+    const next = stack[stack.length - 1];
+    const curSnap = this.snapshot();
+    const curEntry: SetlistHistoryEntry = {
+      manifest: structuredClone(serializeSetlistManifest(curSnap)),
+      activeSlot: curSnap.active_setlist_slot,
+      commandType: next.commandType,
+      timestamp: Date.now(),
+    };
+    this.setlistRedoStack.set(stack.slice(0, -1));
+    this.setlistUndoStack.update((u) => [...u.slice(-(MAX_SETLIST_HISTORY - 1)), curEntry]);
+    this.suppressSetlistHistory = true;
+    try {
+      await this.sendCommand({ type: 'LoadSetlist', payload: structuredClone(next.manifest) });
+      if (next.activeSlot !== null && next.activeSlot < next.manifest.items.length) {
+        await this.sendCommand({ type: 'SelectSetlistSlot', payload: next.activeSlot });
+      }
+      this.statusMessage.set('Redid setlist change.');
+      return true;
+    } finally {
+      this.suppressSetlistHistory = false;
     }
   }
 
@@ -970,13 +1263,39 @@ export class PsalmStageService implements OnDestroy {
     }
   }
 
+  async handleExternalOpenFile(path: string): Promise<void> {
+    const lower = path.toLowerCase();
+    if (lower.endsWith('.pspack')) {
+      const res = await this.importSoundPack(true, path);
+      if (res) {
+        const kitNote = res.created_kit ? ` and created kit "${res.created_kit.name}"` : '';
+        this.statusMessage.set(
+          `Imported sound pack "${res.pack_name}" (${res.imported_sounds.length} sounds)${kitNote}.`,
+        );
+      }
+      return;
+    }
+    if (lower.endsWith('.psset')) {
+      const loaded = await this.loadSetlistFromDisk(path);
+      if (loaded) {
+        await this.sendCommand({ type: 'LoadSetlist', payload: loaded });
+        this.markSetlistSaved();
+        this.statusMessage.set(`Opened setlist "${loaded.name}".`);
+      }
+      return;
+    }
+    if (lower.endsWith('.psloop')) {
+      this.statusMessage.set(`Opened loop file: ${path}`);
+    }
+  }
+
   async pickOpenSetlistFile(): Promise<string | null> {
     if (!this.isTauriRuntime()) return null;
     try {
       const selected = await open({
         multiple: false,
-        title: 'Open Setlist JSON',
-        filters: [{ name: 'Psalm Stage Setlist', extensions: ['json'] }],
+        title: 'Open Psalm Stage Setlist',
+        filters: [{ name: 'Psalm Stage Setlist', extensions: ['psset', 'json'] }],
       });
       return typeof selected === 'string' ? selected : null;
     } catch (err) {
@@ -985,13 +1304,13 @@ export class PsalmStageService implements OnDestroy {
     }
   }
 
-  async pickSaveSetlistFile(defaultName = 'sunday-setlist.json'): Promise<string | null> {
+  async pickSaveSetlistFile(defaultName = 'sunday-setlist.psset'): Promise<string | null> {
     if (!this.isTauriRuntime()) return null;
     try {
       const selected = await save({
-        title: 'Save Setlist JSON',
+        title: 'Save Psalm Stage Setlist',
         defaultPath: defaultName,
-        filters: [{ name: 'Psalm Stage Setlist', extensions: ['json'] }],
+        filters: [{ name: 'Psalm Stage Setlist', extensions: ['psset', 'json'] }],
       });
       return typeof selected === 'string' ? selected : null;
     } catch (err) {
@@ -1384,7 +1703,7 @@ export class PsalmStageService implements OnDestroy {
       await this.sendCommand({ type: 'SetSetlistName', payload: cleanName });
     }
     const manifest = serializeSetlistManifest(this.snapshot());
-    const picked = await this.pickSaveSetlistFile(`${manifest.id}.json`);
+    const picked = await this.pickSaveSetlistFile(`${manifest.id}.psset`);
     if (!picked) return false;
     return this.saveSetlistToDisk(picked, manifest);
   }
@@ -1406,7 +1725,7 @@ export class PsalmStageService implements OnDestroy {
     if (options.saveCurrent && hasContent) {
       const currentManifest = serializeSetlistManifest(cur);
       if (options.saveAsCustomPath) {
-        const picked = await this.pickSaveSetlistFile(`${currentManifest.id}.json`);
+        const picked = await this.pickSaveSetlistFile(`${currentManifest.id}.psset`);
         if (!picked) {
           return false;
         }
@@ -1452,6 +1771,7 @@ export class PsalmStageService implements OnDestroy {
     try {
       const loaded = await invoke<SetlistManifest>('load_setlist_file', { path });
       this.activeSetlistPath.set(path);
+      this.clearSetlistHistory();
       return loaded;
     } catch (err) {
       this.statusMessage.set(`Load setlist error: ${String(err)}`);
@@ -1931,6 +2251,134 @@ export class PsalmStageService implements OnDestroy {
         sound_preset_name: sound.name,
       },
     });
+  }
+
+  async auditionLayeredInstrumentSound(sound: SavedInstrumentSound): Promise<void> {
+    if (!this.isTauriRuntime()) {
+      await this.sendCommand({
+        type: 'TriggerPercussionPreview',
+        payload: {
+          instrument: sound.instrument,
+          variant: 'Accent',
+          velocity: 0.94,
+        },
+      });
+      return;
+    }
+    try {
+      await invoke('audition_layered_instrument_sound', { sound });
+    } catch (err) {
+      this.statusMessage.set(`Audition layered sound error: ${String(err)}`);
+    }
+  }
+
+  async installSoundIntoKit(
+    kitDir: string,
+    instrument: PercussionInstrument,
+    variant: HitVariant,
+    sourceWavPath: string,
+  ): Promise<PercussionKitInfo | null> {
+    if (!this.isTauriRuntime()) {
+      const found = this.percussionKits().find((k) => k.dir === kitDir) ?? null;
+      this.statusMessage.set(`Installed ${instrument} (${variant}) into kit.`);
+      return found;
+    }
+    try {
+      const info = await invoke<PercussionKitInfo>('install_sound_into_kit', {
+        kitDir,
+        instrument,
+        variant,
+        sourceWavPath,
+      });
+      await this.loadPercussionKits();
+      return info;
+    } catch (err) {
+      this.statusMessage.set(`Install sound into kit error: ${String(err)}`);
+      return null;
+    }
+  }
+
+  async exportSoundPack(
+    soundIds: string[],
+    packName: string,
+    author: string,
+    description: string,
+    destPath?: string,
+  ): Promise<SoundPackSummary | null> {
+    if (!this.isTauriRuntime()) {
+      const slug =
+        packName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '') || 'sound-pack';
+      return {
+        path: destPath || `~/Music/PsalmStage/SoundPacks/${slug}.pspack`,
+        id: slug,
+        name: packName.trim() || 'Psalm Stage Sound Pack',
+        sound_count: soundIds.length || this.savedInstrumentSounds().length,
+        size_bytes: 0,
+      };
+    }
+    let resolvedDest = destPath;
+    if (!resolvedDest) {
+      const selected = await save({
+        title: 'Export Psalm Stage Sound Pack',
+        defaultPath: `${packName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'sound-pack'}.pspack`,
+        filters: [{ name: 'Psalm Stage Sound Pack', extensions: ['pspack', 'json'] }],
+      });
+      if (!selected) return null;
+      resolvedDest = selected;
+    }
+    try {
+      return await invoke<SoundPackSummary>('export_sound_pack', {
+        soundIds,
+        packName,
+        author,
+        description,
+        destPath: resolvedDest,
+      });
+    } catch (err) {
+      this.statusMessage.set(`Export sound pack error: ${String(err)}`);
+      return null;
+    }
+  }
+
+  async importSoundPack(
+    alsoCreateKit: boolean,
+    packPath?: string,
+  ): Promise<SoundPackImportResult | null> {
+    if (!this.isTauriRuntime()) {
+      return {
+        pack_name: 'Imported Sound Pack',
+        author: 'Preview',
+        imported_sounds: [],
+        created_kit: null,
+      };
+    }
+    let resolvedPack = packPath;
+    if (!resolvedPack) {
+      const selected = await open({
+        title: 'Import Psalm Stage Sound Pack',
+        multiple: false,
+        filters: [{ name: 'Psalm Stage Sound Pack', extensions: ['pspack', 'json'] }],
+      });
+      if (!selected || typeof selected !== 'string') return null;
+      resolvedPack = selected;
+    }
+    try {
+      const res = await invoke<SoundPackImportResult>('import_sound_pack', {
+        packPath: resolvedPack,
+        alsoCreateKit,
+      });
+      await this.loadInstrumentSounds();
+      if (alsoCreateKit) {
+        await this.loadPercussionKits();
+      }
+      return res;
+    } catch (err) {
+      this.statusMessage.set(`Import sound pack error: ${String(err)}`);
+      return null;
+    }
   }
 
   async cloneStyleToCustomPattern(
@@ -2801,6 +3249,8 @@ export class PsalmStageService implements OnDestroy {
         }
         case 'SetRoutingMode':
           return { ...cur, routing_mode: command.payload };
+        case 'SetStudioStereoMonitor':
+          return { ...cur, studio_stereo_monitor: command.payload };
         case 'SelectOutputDevice': {
           const matched = this.audioDevices().find((d) => d.name === command.payload);
           if (this.newlyDetectedOutput()?.name === command.payload) {
@@ -2971,7 +3421,9 @@ export class PsalmStageService implements OnDestroy {
           return {
             ...cur,
             setlist_items: cur.setlist_items.map((it, idx) =>
-              idx === command.payload ? { ...it, pad_lock: lock } : it,
+              idx === command.payload
+                ? { ...it, ambient_pad_enabled: lock.enabled, pad_lock: lock }
+                : it,
             ),
           };
         }
@@ -3122,6 +3574,26 @@ export class PsalmStageService implements OnDestroy {
                 : (item.time_signature ?? null);
             const nextPercLock =
               p.percussion_lock !== undefined ? p.percussion_lock : (item.percussion_lock ?? null);
+            const nextAmbientPad =
+              typeof p.ambient_pad_enabled === 'boolean'
+                ? p.ambient_pad_enabled
+                : p.pad_lock !== undefined && p.pad_lock
+                  ? p.pad_lock.enabled
+                  : item.ambient_pad_enabled;
+            const nextPadLock =
+              p.pad_lock !== undefined
+                ? p.pad_lock
+                  ? {
+                      ...p.pad_lock,
+                      enabled:
+                        typeof p.ambient_pad_enabled === 'boolean'
+                          ? p.ambient_pad_enabled
+                          : p.pad_lock.enabled,
+                    }
+                  : null
+                : typeof p.ambient_pad_enabled === 'boolean' && item.pad_lock
+                  ? { ...item.pad_lock, enabled: p.ambient_pad_enabled }
+                  : item.pad_lock;
             return {
               ...item,
               title: nextTitle,
@@ -3132,10 +3604,10 @@ export class PsalmStageService implements OnDestroy {
               effective_bpm: nextBpmOverride ?? item.base_bpm,
               transition_mode: p.transition_mode ?? item.transition_mode,
               crossfade_sec: p.crossfade_sec ?? item.crossfade_sec,
-              ambient_pad_enabled: p.ambient_pad_enabled ?? item.ambient_pad_enabled,
+              ambient_pad_enabled: nextAmbientPad,
               pad_key_override:
                 p.pad_key_override !== undefined ? p.pad_key_override : item.pad_key_override,
-              pad_lock: p.pad_lock !== undefined ? p.pad_lock : item.pad_lock,
+              pad_lock: nextPadLock,
               click_mode: nextClickMode,
               effective_click_mode: nextClickMode ?? 'AlwaysOn',
               section_id: nextSectionId,
@@ -3180,6 +3652,12 @@ export class PsalmStageService implements OnDestroy {
                   pad_key: nextPadKey,
                   pad_is_minor: nextPadIsMinor,
                   beats_per_bar: activeUpdated.time_signature?.[0] ?? cur.beats_per_bar,
+                  ...(typeof p.ambient_pad_enabled === 'boolean'
+                    ? {
+                        pad_enabled: activeUpdated.ambient_pad_enabled,
+                        pad_muted: activeUpdated.ambient_pad_enabled ? false : cur.pad_muted,
+                      }
+                    : {}),
                 }
               : {}),
             current_bpm: nextBpm,
@@ -3292,6 +3770,26 @@ export class PsalmStageService implements OnDestroy {
                 ...(clearSession ? { loop_session_id: null, loop_session_name: null } : {}),
               };
             }
+            const nextBatchPad =
+              typeof p.ambient_pad_enabled === 'boolean'
+                ? p.ambient_pad_enabled
+                : p.pad_lock !== undefined && p.pad_lock
+                  ? p.pad_lock.enabled
+                  : item.ambient_pad_enabled;
+            const nextBatchLock =
+              p.pad_lock !== undefined
+                ? p.pad_lock
+                  ? {
+                      ...p.pad_lock,
+                      enabled:
+                        typeof p.ambient_pad_enabled === 'boolean'
+                          ? p.ambient_pad_enabled
+                          : p.pad_lock.enabled,
+                    }
+                  : null
+                : typeof p.ambient_pad_enabled === 'boolean' && item.pad_lock
+                  ? { ...item.pad_lock, enabled: p.ambient_pad_enabled }
+                  : item.pad_lock;
             return {
               ...item,
               key_shift_semitones: nextShift,
@@ -3302,8 +3800,8 @@ export class PsalmStageService implements OnDestroy {
               effective_click_mode: nextClickMode ?? 'AlwaysOn',
               transition_mode: p.transition_mode ?? item.transition_mode,
               crossfade_sec: p.crossfade_sec ?? item.crossfade_sec,
-              ambient_pad_enabled: p.ambient_pad_enabled ?? item.ambient_pad_enabled,
-              pad_lock: p.pad_lock !== undefined ? p.pad_lock : item.pad_lock,
+              ambient_pad_enabled: nextBatchPad,
+              pad_lock: nextBatchLock,
               section_id: p.section_id !== undefined ? p.section_id : (item.section_id ?? null),
               percussion_lock: nextPercLock,
             };
@@ -3532,6 +4030,8 @@ export class PsalmStageService implements OnDestroy {
                           style: command.payload,
                           custom_pattern: null,
                           loop_sections: clearedLoopSections,
+            active_loop_session_id: null,
+            active_loop_session_name: null,
                           loop_session_id: null,
                           loop_session_name: null,
                         },
@@ -3545,6 +4045,8 @@ export class PsalmStageService implements OnDestroy {
             percussion_style: command.payload,
             percussion_custom_pattern: null,
             loop_sections: clearedLoopSections,
+            active_loop_session_id: null,
+            active_loop_session_name: null,
           };
         }
         case 'SetPercussionIntensity': {
@@ -3613,6 +4115,8 @@ export class PsalmStageService implements OnDestroy {
             loop_sections: nextSections,
             active_loop_section_id: nextSections[0]?.id ?? null,
             armed_loop_section_id: null,
+            active_loop_session_id: s.id,
+            active_loop_session_name: s.name,
             loop_switch_timing: s.loop_switch_timing,
             loop_transition_accent: s.loop_transition_accent,
           };
@@ -3899,6 +4403,9 @@ export class PsalmStageService implements OnDestroy {
         : (nextLoopSections[1]?.id ?? nextLoopSections[0]?.id ?? null);
 
     const nextBpm = slotItem?.effective_bpm ?? cur.current_bpm;
+    const effectivePadEnabled = Boolean(
+      slotItem?.ambient_pad_enabled && (lock ? lock.enabled : true),
+    );
     return {
       ...cur,
       active_setlist_slot: nextSlot,
@@ -3906,6 +4413,8 @@ export class PsalmStageService implements OnDestroy {
       loop_sections: nextLoopSections,
       active_loop_section_id: nextActiveLoopSectionId,
       armed_loop_section_id: null,
+      active_loop_session_id: percLock ? (percLock.loop_session_id ?? null) : null,
+      active_loop_session_name: percLock ? (percLock.loop_session_name ?? null) : null,
       loop_switch_timing: percLock?.loop_switch_timing ?? cur.loop_switch_timing,
       loop_transition_accent: percLock?.loop_transition_accent ?? cur.loop_transition_accent,
       song_title: slotItem?.title ?? cur.song_title,
@@ -3922,8 +4431,8 @@ export class PsalmStageService implements OnDestroy {
       pad_follow_song_key: slotItem?.pad_key_override ? false : cur.pad_follow_song_key,
       ...(lock
         ? {
-            pad_enabled: lock.enabled,
-            pad_muted: lock.enabled ? false : cur.pad_muted,
+            pad_enabled: effectivePadEnabled,
+            pad_muted: effectivePadEnabled ? false : cur.pad_muted,
             pad_gain: lock.gain,
             pad_preset_id: lock.preset_id ?? null,
             pad_preset_name: lock.preset_name ?? 'Locked Pad',
@@ -3932,7 +4441,9 @@ export class PsalmStageService implements OnDestroy {
             pad_shimmer: lock.shimmer,
             pad_pan: lock.pan,
           }
-        : {}),
+        : slotItem && !slotItem.ambient_pad_enabled
+          ? { pad_enabled: false }
+          : {}),
       ...(percLock
         ? {
             percussion_mode: percLock.mode,

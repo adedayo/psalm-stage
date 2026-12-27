@@ -121,7 +121,9 @@ pub fn list_managed_setlists(config: &LibraryConfig) -> Vec<SetlistSummary> {
                 if p.is_file()
                     && p.extension()
                         .and_then(|e| e.to_str())
-                        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+                        .is_some_and(|e| {
+                            e.eq_ignore_ascii_case("json") || e.eq_ignore_ascii_case("psset")
+                        })
                 {
                     candidate_paths.push(p);
                 }
@@ -806,6 +808,16 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name, "Sunday Nov 15");
         assert_eq!(found[0].song_count, 1);
+
+        // Also discovers .psset OS-associated plain-JSON setlist files
+        std::fs::write(
+            setlists_dir.join("evening-service.psset"),
+            r#"{ "id": "evening-service", "name": "Evening Service", "items": [] }"#,
+        )
+        .unwrap();
+        let found2 = list_managed_setlists(&cfg);
+        assert_eq!(found2.len(), 2);
+        assert!(found2.iter().any(|s| s.name == "Evening Service"));
 
         let _ = std::fs::remove_dir_all(&root);
     }

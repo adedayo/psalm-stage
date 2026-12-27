@@ -203,6 +203,7 @@ export interface InstrumentSoundShaper {
   drive: number;
   trim_start: number;
   trim_end: number;
+  stereo_width?: number;
 }
 
 export function defaultInstrumentSoundShaper(): InstrumentSoundShaper {
@@ -213,7 +214,18 @@ export function defaultInstrumentSoundShaper(): InstrumentSoundShaper {
     drive: 0.0,
     trim_start: 0.0,
     trim_end: 1.0,
+    stereo_width: 1.0,
   };
+}
+
+export interface SoundLayerSpec {
+  sample_path: string;
+  label: string;
+  gain: number;
+  pan: number;
+  delay_ms: number;
+  tune_semitones: number;
+  shaper: InstrumentSoundShaper;
 }
 
 export interface SavedInstrumentSound {
@@ -228,6 +240,23 @@ export interface SavedInstrumentSound {
   pan: number;
   shaper: InstrumentSoundShaper;
   is_default_for_instrument: boolean;
+  layers?: SoundLayerSpec[];
+  target_variant?: HitVariant | null;
+}
+
+export interface SoundPackSummary {
+  path: string;
+  id: string;
+  name: string;
+  sound_count: number;
+  size_bytes: number;
+}
+
+export interface SoundPackImportResult {
+  pack_name: string;
+  author: string;
+  imported_sounds: SavedInstrumentSound[];
+  created_kit: PercussionKitInfo | null;
 }
 
 export interface PercussionChannelConfig {
@@ -831,9 +860,12 @@ export interface EngineSnapshot {
   loop_sections: LoopSectionDef[];
   active_loop_section_id: string | null;
   armed_loop_section_id: string | null;
+  active_loop_session_id?: string | null;
+  active_loop_session_name?: string | null;
   loop_switch_timing: LoopSwitchTiming;
   loop_transition_accent: boolean;
   routing_mode: OutputRoutingMode;
+  studio_stereo_monitor?: boolean;
   device_name: string;
   device_sample_rate: number;
   device_channels: number;
@@ -1096,6 +1128,7 @@ export type EngineCommand =
   | { type: 'LoadSetlist'; payload: SetlistManifest }
   | { type: 'ClearSetlist' }
   | { type: 'SetRoutingMode'; payload: OutputRoutingMode }
+  | { type: 'SetStudioStereoMonitor'; payload: boolean }
   | { type: 'SelectOutputDevice'; payload: string };
 
 export interface AppUpdateInfo {

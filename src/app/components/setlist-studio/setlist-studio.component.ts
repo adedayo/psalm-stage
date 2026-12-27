@@ -1591,9 +1591,45 @@ export class SetlistStudioComponent {
 
   @HostListener('window:keydown', ['$event'])
   protected onStudioKeydown(ev: KeyboardEvent): void {
+    if (ev.key === 'Escape') {
+      if (this.saveAsOpen()) {
+        ev.preventDefault();
+        this.saveAsOpen.set(false);
+        return;
+      }
+      if (this.newSetlistOpen()) {
+        ev.preventDefault();
+        this.newSetlistOpen.set(false);
+        return;
+      }
+      if (this.addStandaloneOpen()) {
+        ev.preventDefault();
+        this.addStandaloneOpen.set(false);
+        return;
+      }
+    }
     if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 's') {
       ev.preventDefault();
       void this.saveSetlistChanges();
+      return;
+    }
+    const targetEl = ev.target as HTMLElement | null;
+    const isTextField =
+      targetEl?.tagName === 'INPUT' ||
+      targetEl?.tagName === 'TEXTAREA' ||
+      Boolean(targetEl?.isContentEditable);
+    if (!isTextField && (ev.metaKey || ev.ctrlKey)) {
+      const k = ev.key.toLowerCase();
+      if (k === 'z' && !ev.shiftKey) {
+        ev.preventDefault();
+        void this.stage.undoSetlist();
+        return;
+      }
+      if ((k === 'z' && ev.shiftKey) || (ev.ctrlKey && k === 'y')) {
+        ev.preventDefault();
+        void this.stage.redoSetlist();
+        return;
+      }
     }
   }
 

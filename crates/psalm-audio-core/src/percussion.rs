@@ -25,6 +25,10 @@ fn default_shaper_trim_end() -> f32 {
     1.0
 }
 
+fn default_shaper_stereo_width() -> f32 {
+    1.0
+}
+
 /// Real-time per-instrument sound shaper applied zero-alloc inside `PercVoice`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct InstrumentSoundShaper {
@@ -46,6 +50,9 @@ pub struct InstrumentSoundShaper {
     /// Sample end trim ratio (`0.1..=1.0`, default `1.0`).
     #[serde(default = "default_shaper_trim_end")]
     pub trim_end: f32,
+    /// M/S stereo width multiplier (`0.0` = mono, `1.0` = natural, `1.5` = wide).
+    #[serde(default = "default_shaper_stereo_width")]
+    pub stereo_width: f32,
 }
 
 impl Default for InstrumentSoundShaper {
@@ -57,6 +64,7 @@ impl Default for InstrumentSoundShaper {
             drive: 0.0,
             trim_start: 0.0,
             trim_end: 1.0,
+            stereo_width: 1.0,
         }
     }
 }
@@ -93,6 +101,11 @@ impl InstrumentSoundShaper {
         } else {
             1.0
         };
+        self.stereo_width = if self.stereo_width.is_finite() {
+            self.stereo_width.clamp(0.0, 1.5)
+        } else {
+            1.0
+        };
         self
     }
 
@@ -103,6 +116,7 @@ impl InstrumentSoundShaper {
             && self.drive < 0.01
             && self.trim_start < 0.005
             && (self.trim_end - 1.0).abs() < 0.005
+            && (self.stereo_width - 1.0).abs() < 0.01
     }
 }
 
@@ -700,6 +714,7 @@ struct PercVoice {
     shaper: InstrumentSoundShaper,
     tone_lp_l: f32,
     tone_lp_r: f32,
+    flam_delay_frames: u32,
 }
 
 impl Default for PercVoice {
@@ -733,6 +748,7 @@ impl Default for PercVoice {
             shaper: InstrumentSoundShaper::default(),
             tone_lp_l: 0.0,
             tone_lp_r: 0.0,
+            flam_delay_frames: 0,
         }
     }
 }
@@ -795,6 +811,7 @@ impl PercVoice {
         self.shaper = shaper.clamped();
         self.tone_lp_l = 0.0;
         self.tone_lp_r = 0.0;
+        self.flam_delay_frames = 0;
 
         if let Some(samp) = sample_opt {
             let key_ratio = if follow_song_key && instrument == PercussionInstrument::SteelDrum {
@@ -933,6 +950,14 @@ impl PercVoice {
             r = (r * k).tanh() / norm;
         }
 
+        // M/S stereo width shaping (0.0 = mono, 1.0 = natural, 1.5 = wide)
+        if (sh.stereo_width - 1.0).abs() > 0.01 {
+            let mid = (l + r) * 0.5;
+            let side = (l - r) * 0.5 * sh.stereo_width;
+            l = (mid + side).clamp(-1.5, 1.5);
+            r = (mid - side).clamp(-1.5, 1.5);
+        }
+
         // Decay envelope shaping for shorter/tighter tails (and gentle fade-out at end)
         let norm_t = (t / self.duration_sec.max(0.02)).clamp(0.0, 1.0);
         if sh.decay < 0.99 {
@@ -951,6 +976,11 @@ impl PercVoice {
     #[inline]
     fn next_sample_stereo(&mut self, inv_sr: f32) -> (f32, f32) {
         if !self.active {
+            return (0.0, 0.0);
+        }
+
+        if self.flam_delay_frames > 0 {
+            self.flam_delay_frames -= 1;
             return (0.0, 0.0);
         }
 
@@ -2235,6 +2265,36 @@ impl PercussionEngine {
         self.trigger_instrument_internal(instrument, variant, velocity.clamp(0.1, 1.0), false);
     }
 
+    /// Auditions a pre-decoded one-shot sample immediately without overwriting the channel's sound.
+    pub fn trigger_temporary_preview_sample(
+        &mut self,
+        instrument: PercussionInstrument,
+        sample: Arc<LoadedPercSample>,
+        velocity: f32,
+        shaper: InstrumentSoundShaper,
+    ) {
+        self.step_seed = self
+            .step_seed
+            .wrapping_mul(1_664_525)
+            .wrapping_add(1_013_904_223);
+        let idx = self.next_voice_idx % MAX_PERC_VOICES;
+        self.next_voice_idx = (idx + 1) % MAX_PERC_VOICES;
+        self.voices[idx].trigger(
+            instrument,
+            HitVariant::Standard,
+            self.style,
+            velocity.clamp(0.05, 1.0),
+            0.0,
+            false,
+            self.song_key_pc,
+            self.song_key_minor,
+            self.step_seed,
+            self.sample_rate,
+            Some(sample),
+            shaper.clamped(),
+        );
+    }
+
     /// Evaluates continuous beat position (`beat_float >= 0.0`) and triggers any newly entered step.
     pub fn advance_and_trigger_step(&mut self, continuous_beat: f64, beats_per_bar: u32) {
         self.advance_and_trigger_step_forced(continuous_beat, beats_per_bar, false);
@@ -2445,15 +2505,43 @@ impl PercussionEngine {
 
         let rr = self.rr_counter;
         self.rr_counter = self.rr_counter.wrapping_add(1);
-        let sample_opt = self
-            .instrument_overrides
-            .get(&instrument)
-            .cloned()
-            .or_else(|| {
-                self.sample_kit
-                    .as_ref()
-                    .and_then(|kit| kit.resolve(instrument, variant, rr).cloned())
-            });
+        let override_sample = self.instrument_overrides.get(&instrument).cloned();
+        let is_single_sample_override = override_sample.is_some();
+        let sample_opt = override_sample.or_else(|| {
+            self.sample_kit
+                .as_ref()
+                .and_then(|kit| kit.resolve(instrument, variant, rr).cloned())
+        });
+
+        let mut eff_tune = tune_semi;
+        let mut eff_vel = vel;
+        let mut eff_shaper = shaper.clamped();
+        let mut spawn_flam = false;
+        if is_single_sample_override && instrument != PercussionInstrument::SteelDrum {
+            match variant {
+                HitVariant::Standard => {}
+                HitVariant::Accent => {
+                    eff_tune = (eff_tune + 0.6).clamp(-12.0, 12.0);
+                    eff_shaper.tone = (eff_shaper.tone + 0.28).clamp(-1.0, 1.0);
+                    eff_shaper.punch = (eff_shaper.punch + 0.22).clamp(0.0, 1.0);
+                    eff_shaper.drive = (eff_shaper.drive + 0.16).clamp(0.0, 1.0);
+                    eff_vel = (eff_vel * 1.12).clamp(0.05, 1.0);
+                }
+                HitVariant::Soft => {
+                    eff_tune = (eff_tune - 0.8).clamp(-12.0, 12.0);
+                    eff_shaper.tone = (eff_shaper.tone - 0.35).clamp(-1.0, 1.0);
+                    eff_shaper.decay = (eff_shaper.decay * 0.68).clamp(0.2, 1.8);
+                    eff_shaper.punch = (eff_shaper.punch - 0.18).clamp(0.0, 1.0);
+                    eff_vel = (eff_vel * 0.76).clamp(0.05, 1.0);
+                }
+                HitVariant::Special => {
+                    eff_tune = (eff_tune + 0.3).clamp(-12.0, 12.0);
+                    eff_shaper.tone = (eff_shaper.tone + 0.18).clamp(-1.0, 1.0);
+                    eff_shaper.stereo_width = (eff_shaper.stereo_width * 1.25).clamp(0.0, 1.5);
+                    spawn_flam = true;
+                }
+            }
+        }
 
         let idx = self.next_voice_idx % MAX_PERC_VOICES;
         self.next_voice_idx = (idx + 1) % MAX_PERC_VOICES;
@@ -2461,16 +2549,36 @@ impl PercussionEngine {
             instrument,
             variant,
             self.style,
-            vel,
-            tune_semi,
+            eff_vel,
+            eff_tune,
             follow_key,
             self.song_key_pc,
             self.song_key_minor,
             self.step_seed,
             self.sample_rate,
-            sample_opt,
-            shaper,
+            sample_opt.clone(),
+            eff_shaper,
         );
+
+        if spawn_flam {
+            let flam_idx = self.next_voice_idx % MAX_PERC_VOICES;
+            self.next_voice_idx = (flam_idx + 1) % MAX_PERC_VOICES;
+            self.voices[flam_idx].trigger(
+                instrument,
+                HitVariant::Standard,
+                self.style,
+                (vel * 0.72).clamp(0.05, 1.0),
+                (tune_semi + 1.1).clamp(-12.0, 12.0),
+                follow_key,
+                self.song_key_pc,
+                self.song_key_minor,
+                self.step_seed.wrapping_add(7919),
+                self.sample_rate,
+                sample_opt,
+                eff_shaper,
+            );
+            self.voices[flam_idx].flam_delay_frames = (self.sample_rate * 22) / 1000;
+        }
     }
 
     /// Renders one stereo sample `(l, r)` with studio room ambience and optional latency delay.
@@ -2877,6 +2985,129 @@ mod tests {
         assert!(
             diff_energy > 1.0,
             "SteelDrum must shift pitch cleanly when song key changes from C to G (diff={diff_energy})"
+        );
+    }
+
+    #[test]
+    fn test_single_sample_override_variants_are_distinct_and_special_adds_flam() {
+        let sr = 44_100u32;
+        let len = (sr as usize * 12) / 100; // 120 ms crisp impulse burst
+        let mut left = vec![0.0_f32; len];
+        let mut right = vec![0.0_f32; len];
+        for i in 0..len {
+            let t = i as f32 / sr as f32;
+            let env = (-t * 48.0).exp();
+            left[i] = (t * 980.0 * TAU).sin() * env * 0.8;
+            right[i] = (t * 1120.0 * TAU).sin() * env * 0.8;
+        }
+        let sample = Arc::new(LoadedPercSample {
+            sample_rate: sr,
+            left,
+            right,
+        });
+
+        let render = |variant: HitVariant| -> Vec<(f32, f32)> {
+            let mut eng = PercussionEngine::new(sr);
+            eng.mode = PercussionMode::PercussionOnly;
+            eng.room_mix = 0.0;
+            eng.set_instrument_sample(
+                PercussionInstrument::Claps,
+                Some(Arc::clone(&sample)),
+                Some("/tmp/clap.wav".into()),
+            );
+            eng.trigger_preview(PercussionInstrument::Claps, variant, 0.9);
+            (0..((sr as usize * 18) / 100))
+                .map(|_| eng.next_stereo_sample(0))
+                .collect()
+        };
+
+        let std_buf = render(HitVariant::Standard);
+        let acc_buf = render(HitVariant::Accent);
+        let soft_buf = render(HitVariant::Soft);
+        let spc_buf = render(HitVariant::Special);
+
+        let energy = |buf: &[(f32, f32)], from: usize| -> f64 {
+            buf.iter()
+                .skip(from)
+                .map(|(l, r)| (*l as f64).powi(2) + (*r as f64).powi(2))
+                .sum()
+        };
+
+        let e_std = energy(&std_buf, 0);
+        let e_acc = energy(&acc_buf, 0);
+        let e_soft = energy(&soft_buf, 0);
+        assert!(e_acc > e_std, "Accent energy ({e_acc}) should exceed Standard ({e_std})");
+        assert!(e_soft < e_std, "Soft energy ({e_soft}) should be lower than Standard ({e_std})");
+
+        // Special spawns a 22 ms flam hit, producing noticeably more energy after 25 ms
+        let after_25ms = (sr as usize * 25) / 1000;
+        let e_std_tail = energy(&std_buf, after_25ms);
+        let e_spc_tail = energy(&spc_buf, after_25ms);
+        assert!(
+            e_spc_tail > e_std_tail * 1.15,
+            "Special flam tail ({e_spc_tail}) should exceed Standard ({e_std_tail})"
+        );
+    }
+
+    #[test]
+    fn test_stereo_width_shaper_mono_and_wide() {
+        let sr = 44_100u32;
+        let len = 4096;
+        let mut left = vec![0.0_f32; len];
+        let mut right = vec![0.0_f32; len];
+        for i in 0..len {
+            let t = i as f32 / sr as f32;
+            left[i] = (t * 600.0 * TAU).sin() * 0.7;
+            right[i] = (t * 900.0 * TAU).sin() * 0.3;
+        }
+        let sample = Arc::new(LoadedPercSample {
+            sample_rate: sr,
+            left,
+            right,
+        });
+
+        let measure_side = |width: f32| -> f64 {
+            let mut eng = PercussionEngine::new(sr);
+            eng.mode = PercussionMode::PercussionOnly;
+            eng.room_mix = 0.0;
+            eng.set_channel(
+                PercussionInstrument::Claps,
+                Some(true),
+                Some(1.0),
+                Some(0.0),
+                Some(0.0),
+                Some(false),
+                Some(InstrumentSoundShaper {
+                    stereo_width: width,
+                    ..InstrumentSoundShaper::default()
+                }),
+                None,
+                None,
+            );
+            eng.trigger_temporary_preview_sample(
+                PercussionInstrument::Claps,
+                Arc::clone(&sample),
+                0.9,
+                InstrumentSoundShaper {
+                    stereo_width: width,
+                    ..InstrumentSoundShaper::default()
+                },
+            );
+            (0..1024)
+                .map(|_| {
+                    let (l, r) = eng.next_stereo_sample(0);
+                    (l - r).abs() as f64
+                })
+                .sum()
+        };
+
+        let side_mono = measure_side(0.0);
+        let side_norm = measure_side(1.0);
+        let side_wide = measure_side(1.5);
+        assert!(side_mono < 1e-3, "width=0.0 must collapse stereo to mono (side={side_mono})");
+        assert!(
+            side_wide > side_norm * 1.35,
+            "width=1.5 ({side_wide}) must widen stereo beyond width=1.0 ({side_norm})"
         );
     }
 }

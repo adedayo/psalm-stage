@@ -48,5 +48,6 @@ Configure how Psalm Stage behaves when one song finishes:
 Setlists are stored locally in your configured Setlists folder (`~/Music/PsalmStage/Setlists` by default) so Sunday services run 100% offline with zero cloud dependency:
 
 - **Unsaved Changes Indicator**: Any edit to songs, order, sections, keys, tempos, click modes, pad locks, or attached loops shows an **Unsaved changes** badge (plus an amber dot on the **Setlist Studio** tab) and highlights the **`Save Changes`** button.
-- **`Save Changes` (No Popup)**: Clicking **`Save Changes`** (or pressing `Cmd/Ctrl+S`) overwrites the active setlist file immediately with zero popup dialogs. Brand-new setlists save directly into your Managed Setlists folder.
-- **`Save As...`**: Use **`Save As...`** anytime you want to duplicate the current setlist under a new name in Managed Setlists or save a `.json` copy to a custom folder.
+- **Undo / Redo & Non-Destructive Tempo Edits**: Press **`Cmd/Ctrl+Z`** / **`Shift+Cmd/Ctrl+Z`** (or click **`↶`** / **`↷`**) to undo or redo recent setlist edits. Changing a song's tempo in a setlist saves a per-slot BPM override without cloning duplicate loop files.
+- **`Save Changes` (No Popup)**: Clicking **`Save Changes`** (or pressing `Cmd/Ctrl+S`) overwrites the active setlist file immediately with zero popup dialogs. Brand-new setlists save directly into your Managed Setlists folder. Both **`.psset`** (OS-associated plain JSON) and **`.json`** files are supported.
+- **`Save As...`**: Use **`Save As...`** anytime you want to duplicate the current setlist under a new name in Managed Setlists or save a `.psset` / `.json` copy to a custom folder.

@@ -122,8 +122,21 @@ pub fn find_output_device(preferred_name: Option<&str>) -> Result<cpal::Device> 
             }
         }
     }
-    host.default_output_device()
-        .ok_or_else(|| AudioCoreError::Device("No default audio output device found".into()))
+    let default_dev = host
+        .default_output_device()
+        .ok_or_else(|| AudioCoreError::Device("No default audio output device found".into()))?;
+    // On macOS, cpal's `default_output_device()` sets `is_default: true` which selects
+    // `IOType::DefaultOutput` and automatically follows system default output changes.
+    // Re-resolving through `host.output_devices()` yields `IOType::HalOutput` pinned to
+    // the exact hardware AudioDeviceID so diverting system audio cannot hijack playback.
+    if let Ok(default_name) = default_dev.name() {
+        if let Ok(mut devs) = host.output_devices() {
+            if let Some(pinned) = devs.find(|d| d.name().ok().as_deref() == Some(default_name.as_str())) {
+                return Ok(pinned);
+            }
+        }
+    }
+    Ok(default_dev)
 }
 
 /// Returns output devices present in `current` whose names were not present in `previous`.
@@ -225,5 +238,28 @@ mod tests {
             std::slice::from_ref(&builtin),
         );
         assert!(unchanged.is_empty());
+    }
+
+    #[test]
+    fn test_find_output_device_returns_pinned_device_when_available() {
+        let host = cpal::default_host();
+        let Some(default_dev) = host.default_output_device() else {
+            return;
+        };
+        let Ok(default_name) = default_dev.name() else {
+            return;
+        };
+
+        let resolved_none =
+            find_output_device(None).expect("find_output_device(None) should succeed");
+        assert_eq!(resolved_none.name().ok().as_deref(), Some(default_name.as_str()));
+
+        let resolved_named = find_output_device(Some(&default_name))
+            .expect("find_output_device(Some(default)) should succeed");
+        assert_eq!(resolved_named.name().ok().as_deref(), Some(default_name.as_str()));
+
+        let resolved_missing = find_output_device(Some("__psalm_stage_nonexistent_device__"))
+            .expect("find_output_device should fall back to pinned default");
+        assert_eq!(resolved_missing.name().ok().as_deref(), Some(default_name.as_str()));
     }
 }
