@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Psalm Stage",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "identifier": "org.psalmstage.app",
   "build": {
     "frontendDist": "../dist/psalm-stage/browser",
@@ -44,7 +44,9 @@
     ],
     "fileAssociations": [
       {
-        "ext": ["pspack"],
+        "ext": [
+          "pspack"
+        ],
         "name": "Psalm Stage Sound Pack",
         "description": "Psalm Stage Sound Pack (JSON)",
         "role": "Editor",
@@ -52,11 +54,16 @@
         "mimeType": "application/vnd.psalmstage.soundpack+json",
         "exportedType": {
           "identifier": "org.psalmstage.sound-pack",
-          "conformsTo": ["public.json", "public.plain-text"]
+          "conformsTo": [
+            "public.json",
+            "public.plain-text"
+          ]
         }
       },
       {
-        "ext": ["psset"],
+        "ext": [
+          "psset"
+        ],
         "name": "Psalm Stage Setlist",
         "description": "Psalm Stage Setlist (JSON)",
         "role": "Editor",
@@ -64,11 +71,16 @@
         "mimeType": "application/vnd.psalmstage.setlist+json",
         "exportedType": {
           "identifier": "org.psalmstage.setlist",
-          "conformsTo": ["public.json", "public.plain-text"]
+          "conformsTo": [
+            "public.json",
+            "public.plain-text"
+          ]
         }
       },
       {
-        "ext": ["psloop"],
+        "ext": [
+          "psloop"
+        ],
         "name": "Psalm Stage Drum Loop",
         "description": "Psalm Stage Drum Loop Session (JSON)",
         "role": "Editor",
@@ -76,7 +88,10 @@
         "mimeType": "application/vnd.psalmstage.loop+json",
         "exportedType": {
           "identifier": "org.psalmstage.loop",
-          "conformsTo": ["public.json", "public.plain-text"]
+          "conformsTo": [
+            "public.json",
+            "public.plain-text"
+          ]
         }
       }
     ],
