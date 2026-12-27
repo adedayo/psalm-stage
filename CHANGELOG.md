@@ -3,6 +3,13 @@
 All notable changes to **Psalm Stage** are documented in this file.
 Releases and version bumps are automated using [Release Please](https://github.com/googleapis/release-please) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.5.0](https://github.com/adedayo/psalm-stage/compare/v0.4.0...v0.5.0) (2026-12-27)
+
+
+### Features
+
+* add Live Lock Stage Shield, stereo Sound Designer, Fit-All-4-Bars sequencer, .pspack/.psset/.psloop file associations, and Undo/Redo ([7276114](https://github.com/adedayo/psalm-stage/commit/7276114c71ede7035be4966520f15f115dbf8623))
+
 ## [0.4.0](https://github.com/adedayo/psalm-stage/compare/v0.3.0...v0.4.0) (2026-12-24)
 
 
